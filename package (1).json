@@ -1,0 +1,19 @@
+{
+  "name": "sentinel-rfid-access-manager",
+  "version": "2.6.0",
+  "description": "RFID access management dashboard with real-time UID telemetry, lock/unlock relay controls, user database interface, and audit activity logging.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "keywords": [
+    "rfid",
+    "access-control",
+    "telemetry",
+    "security-dashboard",
+    "mifare",
+    "relay-controller"
+  ],
+  "author": "Google Antigravity",
+  "license": "MIT"
+}

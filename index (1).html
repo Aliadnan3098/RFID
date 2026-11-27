@@ -1,0 +1,2398 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>RFID Access Dashboard // Arduino & MFRC522</title>
+  <!-- Tailwind CSS CDN with dark mode support -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Three.js & OrbitControls for 3D Gate Simulation -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', '"Liberation Mono"', '"Courier New"', 'monospace'],
+          },
+          colors: {
+            charcoal: {
+              50: '#f6f6f6',
+              100: '#e5e5e5',
+              200: '#cccccc',
+              300: '#a3a3a3',
+              400: '#737373',
+              500: '#525252',
+              600: '#404040',
+              700: '#262626',
+              800: '#1a1a1a',
+              900: '#121212',
+              950: '#0a0a0a',
+            }
+          }
+        }
+      }
+    }
+  </script>
+  <style>
+    /* Charcoal and White Refined Animations */
+    @keyframes pulse-ring {
+      0% { transform: scale(0.95); opacity: 0.8; }
+      50% { transform: scale(1.3); opacity: 0.2; }
+      100% { transform: scale(1.6); opacity: 0; }
+    }
+    .animate-pulse-ring {
+      animation: pulse-ring 2s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+    }
+    @keyframes card-scan-glow {
+      0% { box-shadow: 0 0 0px rgba(255, 255, 255, 0); }
+      30% { box-shadow: 0 0 25px rgba(255, 255, 255, 0.35); }
+      100% { box-shadow: 0 0 0px rgba(255, 255, 255, 0); }
+    }
+    .flash-scan {
+      animation: card-scan-glow 1.1s ease-out;
+    }
+    /* Minimalist Dark Charcoal Scrollbar */
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: rgba(115, 115, 115, 0.35);
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: rgba(163, 163, 163, 0.6);
+    }
+    /* 3D Viewport canvas container */
+    #gate-3d-canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      outline: none;
+      cursor: grab;
+    }
+    #gate-3d-canvas:active {
+      cursor: grabbing;
+    }
+  </style>
+</head>
+<body class="bg-neutral-100 dark:bg-black text-neutral-900 dark:text-white min-h-screen transition-colors duration-200 font-sans antialiased selection:bg-white selection:text-black">
+
+  <!-- ========================================== -->
+  <!-- 1. TOP BAR                                 -->
+  <!-- ========================================== -->
+  <header class="sticky top-0 z-40 bg-white/90 dark:bg-[#0a0a0a]/90 backdrop-blur-md border-b border-neutral-200 dark:border-[#222222] transition-colors">
+    <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+      
+      <!-- App Title & Badge -->
+      <div class="flex items-center gap-3">
+        <div class="w-10 h-10 rounded-xl bg-black text-white dark:bg-white dark:text-black flex items-center justify-center shadow-md shrink-0 transition-colors">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 11c0 3.517-1.009 6.799-2.753 9.571m-3.44-2.04l.054-.09A13.916 13.916 0 008 11a4 4 0 118 0c0 1.017-.07 2.019-.203 3m-2.118 6.844A21.88 21.88 0 0015.171 17m3.839 1.132c.645-2.266.99-4.659.99-7.132A8 8 0 004 11m0 0a8 8 0 008 8c.706 0 1.392-.091 2.046-.264" />
+          </svg>
+        </div>
+        <div>
+          <div class="flex items-center gap-2">
+            <h1 class="font-extrabold text-base sm:text-lg tracking-tight text-neutral-900 dark:text-white">
+              RFID Access Dashboard
+            </h1>
+            <span class="hidden sm:inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold bg-neutral-200 text-neutral-800 dark:bg-[#1a1a1a] dark:text-neutral-200 border border-neutral-300 dark:border-[#2c2c2c]">
+              MFRC522 + 3D Gate Simulation
+            </span>
+          </div>
+          <p class="text-xs text-neutral-500 dark:text-neutral-400 hidden md:block">
+            Real-time USB Web Serial Telemetry, 3D Gate View & Physical Lock Control
+          </p>
+        </div>
+      </div>
+
+      <!-- Action Buttons & Controls -->
+      <div class="flex items-center gap-2 sm:gap-3">
+
+        <!-- Connect Arduino (Web Serial) -->
+        <div class="flex items-center">
+          <button id="connect-serial-btn" onclick="toggleSerialConnection()" class="flex items-center gap-2 px-3.5 py-2 text-xs font-bold rounded-xl bg-neutral-900 hover:bg-neutral-800 text-white dark:bg-white dark:hover:bg-neutral-200 dark:text-black border border-neutral-700 dark:border-white shadow-sm transition-all active:scale-95">
+            <span class="relative flex h-2.5 w-2.5">
+              <span id="serial-ping" class="hidden absolute inline-flex h-full w-full rounded-full bg-emerald-400 dark:bg-black opacity-75 animate-ping"></span>
+              <span id="serial-dot" class="relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500 dark:bg-neutral-500"></span>
+            </span>
+            <span id="serial-btn-text">Connect Arduino</span>
+          </button>
+        </div>
+
+        <!-- Arduino Code & Wiring Guide Modal Trigger -->
+        <button onclick="openArduinoGuideModal()" title="View Arduino Sketch & Wiring Diagram" class="px-3 py-2 text-xs font-semibold rounded-xl border border-neutral-300 dark:border-[#2a2a2a] bg-white dark:bg-[#121212] text-neutral-700 dark:text-white hover:bg-neutral-100 dark:hover:bg-[#1c1c1c] transition-colors hidden sm:flex items-center gap-1.5 shadow-sm">
+          <svg class="w-4 h-4 text-neutral-700 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+          </svg>
+          <span>Arduino Setup</span>
+        </button>
+
+        <!-- Sound Toggle -->
+        <button id="sound-btn" onclick="toggleSound()" title="Toggle Sound Feedback" class="p-2 rounded-xl border border-neutral-300 dark:border-[#2a2a2a] bg-white dark:bg-[#121212] text-neutral-700 dark:text-white hover:bg-neutral-100 dark:hover:bg-[#1c1c1c] transition-colors shadow-sm">
+          <svg id="sound-icon-on" class="w-4 h-4 text-neutral-800 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.536 8.464a5 5 0 010 7.072m2.828-9.9a9 9 0 010 12.728M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+          </svg>
+          <svg id="sound-icon-off" class="w-4 h-4 text-neutral-400 dark:text-neutral-500 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5.586 15H4a1 1 0 01-1-1v-4a1 1 0 011-1h1.586l4.707-4.707C10.923 3.663 12 4.109 12 5v14c0 .891-1.077 1.337-1.707.707L5.586 15z" />
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2" />
+          </svg>
+        </button>
+
+        <!-- Dark / Light Mode Toggle Switch -->
+        <button onclick="toggleDarkMode()" title="Toggle Dark / Light Mode" class="p-2 rounded-xl border border-neutral-300 dark:border-[#2a2a2a] bg-white dark:bg-[#121212] text-neutral-700 dark:text-white hover:bg-neutral-100 dark:hover:bg-[#1c1c1c] transition-colors shadow-sm">
+          <!-- Sun Icon (shown in dark mode) -->
+          <svg id="theme-sun-icon" class="w-4 h-4 text-white hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z" />
+          </svg>
+          <!-- Moon Icon (shown in light mode) -->
+          <svg id="theme-moon-icon" class="w-4 h-4 text-black" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+          </svg>
+        </button>
+
+      </div>
+    </div>
+  </header>
+
+  <!-- Browser Web Serial Notification -->
+  <div id="serial-support-banner" class="hidden bg-neutral-200 dark:bg-[#1a1a1a] border-b border-neutral-300 dark:border-[#2a2a2a] text-neutral-800 dark:text-neutral-200 px-4 py-2 text-xs">
+    <div class="max-w-7xl mx-auto flex items-center justify-between">
+      <div class="flex items-center gap-2">
+        <svg class="w-4 h-4 shrink-0 text-neutral-600 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+        </svg>
+        <span>Web Serial API operates natively in <strong>Google Chrome</strong> and <strong>Microsoft Edge</strong>. You can test all dashboard functions anytime using the built-in <strong>Test Scan</strong> button and interactive <strong>3D Gate Simulation</strong>!</span>
+      </div>
+      <button onclick="document.getElementById('serial-support-banner').classList.add('hidden')" class="hover:text-black dark:hover:text-white font-bold text-sm ml-4">✕</button>
+    </div>
+  </div>
+
+  <!-- Main Container -->
+  <main class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6">
+
+    <!-- ========================================== -->
+    <!-- 2. TOP STATUS CARDS (LIVE VIEW)            -->
+    <!-- ========================================== -->
+    <section>
+      <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+
+        <!-- CARD 1: LAST SCANNED CARD -->
+        <div id="card-last-scan" class="bg-white dark:bg-[#121212] border border-neutral-200 dark:border-[#242424] rounded-2xl p-5 shadow-sm transition-all relative overflow-hidden flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between text-xs mb-3">
+              <span class="font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-400 flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-neutral-900 dark:bg-white"></span>
+                Last Scanned Card
+              </span>
+              <span id="scan-timestamp-pill" class="font-mono text-neutral-400 dark:text-neutral-400">
+                12:20:15 PM
+              </span>
+            </div>
+
+            <!-- Card UID Display -->
+            <div class="bg-neutral-50 dark:bg-black border border-neutral-200 dark:border-[#222222] rounded-xl p-3 my-2 flex items-center justify-between">
+              <div>
+                <p class="text-[11px] text-neutral-400 dark:text-neutral-400 font-medium uppercase tracking-wider">Card UID</p>
+                <p id="last-card-uid" class="font-mono font-bold text-lg text-neutral-900 dark:text-white tracking-wide select-all">
+                  A4 7B 19 0C
+                </p>
+              </div>
+              <button onclick="copyLastCardUID()" title="Copy Card UID" class="p-2 rounded-lg text-neutral-400 hover:text-black dark:hover:text-white hover:bg-neutral-200/60 dark:hover:bg-[#222222] transition-colors">
+                <svg id="copy-icon" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Owner / Access Info -->
+          <div class="pt-3 border-t border-neutral-100 dark:border-[#202020] flex items-center justify-between">
+            <div class="truncate">
+              <p id="last-card-owner" class="text-xs font-bold text-neutral-900 dark:text-white truncate">
+                Sarah Connor
+              </p>
+              <p id="last-card-level" class="text-[11px] text-neutral-500 dark:text-neutral-400 truncate">
+                Full Access • Security Team
+              </p>
+            </div>
+            <button id="quick-enroll-btn" onclick="quickFillNewUserForm()" class="hidden text-xs font-bold px-2 py-1 rounded-lg bg-black text-white dark:bg-white dark:text-black hover:bg-neutral-800 dark:hover:bg-neutral-200 transition-colors shrink-0">
+              + Enroll
+            </button>
+          </div>
+        </div>
+
+        <!-- CARD 2: ACCESS STATUS -->
+        <div id="card-access-status" class="bg-white dark:bg-[#121212] border border-neutral-200 dark:border-[#242424] rounded-2xl p-5 shadow-sm transition-all flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between text-xs mb-3">
+              <span class="font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-400 flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-neutral-900 dark:bg-white"></span>
+                Access Status
+              </span>
+              <span id="access-badge-status-time" class="text-xs text-neutral-400 dark:text-neutral-400">Live</span>
+            </div>
+
+            <!-- Access Result Badge -->
+            <div id="access-badge" class="my-2 p-3.5 rounded-xl border border-neutral-300 dark:border-white bg-neutral-900 text-white dark:bg-white dark:text-black flex items-center justify-center gap-2.5 transition-all shadow-sm">
+              <svg id="access-icon-granted" class="w-6 h-6 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              <svg id="access-icon-denied" class="w-6 h-6 shrink-0 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M10 14l2-2m0 0l2-2m-2 2l-2-2m2 2l2 2m7-2a9 9 0 11-18 0 9 9 0 0118 0z" />
+              </svg>
+              <span id="access-badge-text" class="font-extrabold text-sm sm:text-base tracking-wider uppercase">
+                Access Granted
+              </span>
+            </div>
+          </div>
+
+          <div class="pt-3 border-t border-neutral-100 dark:border-[#202020]">
+            <p id="access-badge-detail" class="text-xs text-neutral-500 dark:text-neutral-400 font-medium">
+              Authorized clearance confirmed. 3D Gate Opening.
+            </p>
+          </div>
+        </div>
+
+        <!-- CARD 3: DOOR LOCK CONTROL -->
+        <div class="bg-white dark:bg-[#121212] border border-neutral-200 dark:border-[#242424] rounded-2xl p-5 shadow-sm transition-all flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between text-xs mb-3">
+              <span class="font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-400 flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-neutral-900 dark:bg-white"></span>
+                Door Lock Control
+              </span>
+              <span id="lock-timer-badge" class="hidden text-[11px] font-mono px-2 py-0.5 rounded-full bg-neutral-200 dark:bg-black text-black dark:text-white border border-neutral-300 dark:border-[#333333]">
+                Closing in 10s
+              </span>
+            </div>
+
+            <!-- Door Status Indicator -->
+            <div class="my-2 p-3 bg-neutral-50 dark:bg-black border border-neutral-200 dark:border-[#222222] rounded-xl flex items-center justify-between">
+              <div class="flex items-center gap-3">
+                <div id="door-lock-icon-container" class="w-9 h-9 rounded-xl bg-neutral-200 text-black dark:bg-[#1c1c1c] dark:text-white dark:border dark:border-[#2e2e2e] flex items-center justify-center shrink-0">
+                  <!-- Locked Padlock -->
+                  <svg id="door-icon-locked" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                  </svg>
+                  <!-- Unlocked Padlock -->
+                  <svg id="door-icon-unlocked" class="w-5 h-5 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z" />
+                  </svg>
+                </div>
+                <div>
+                  <p class="text-[11px] text-neutral-400 dark:text-neutral-400 font-medium uppercase tracking-wider">Relay State</p>
+                  <p id="door-lock-status-text" class="text-sm font-bold text-neutral-900 dark:text-white tracking-wide">
+                    Locked
+                  </p>
+                </div>
+              </div>
+              <span id="door-sub-status" class="text-[11px] font-mono text-neutral-400">Solenoid ON</span>
+            </div>
+          </div>
+
+          <!-- Simple Manual Lock / Unlock Buttons -->
+          <div class="pt-3 border-t border-neutral-100 dark:border-[#202020] flex items-center gap-2">
+            <button onclick="sendManualCommand('UNLOCK')" class="flex-1 py-1.5 px-3 text-xs font-bold rounded-xl bg-black hover:bg-neutral-800 text-white dark:bg-white dark:hover:bg-neutral-200 dark:text-black shadow-sm transition-all active:scale-95 flex items-center justify-center gap-1.5">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z" />
+              </svg>
+              Unlock
+            </button>
+            <button onclick="sendManualCommand('LOCK')" class="flex-1 py-1.5 px-3 text-xs font-bold rounded-xl bg-neutral-200 dark:bg-[#1a1a1a] hover:bg-neutral-300 dark:hover:bg-[#262626] text-neutral-800 dark:text-neutral-200 border border-neutral-300 dark:border-[#2e2e2e] shadow-sm transition-all active:scale-95 flex items-center justify-center gap-1.5">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+              </svg>
+              Lock
+            </button>
+          </div>
+        </div>
+
+        <!-- CARD 4: TEST SCAN & SIMULATION -->
+        <div class="bg-white dark:bg-[#121212] border border-neutral-200 dark:border-[#242424] rounded-2xl p-5 shadow-sm transition-all flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between text-xs mb-3">
+              <span class="font-bold uppercase tracking-wider text-neutral-400 dark:text-neutral-400 flex items-center gap-1.5">
+                <span class="w-2 h-2 rounded-full bg-neutral-900 dark:bg-white"></span>
+                Hardware Simulation
+              </span>
+              <span class="text-[11px] text-neutral-800 dark:text-white font-bold bg-neutral-200 dark:bg-[#1c1c1c] px-2 py-0.5 rounded-full border border-neutral-300 dark:border-[#333333]">
+                Ready
+              </span>
+            </div>
+
+            <p class="text-xs text-neutral-500 dark:text-neutral-400 my-1 leading-relaxed">
+              Test your access logic and watch the 3D gate smoothly actuate without Arduino plugged in.
+            </p>
+          </div>
+
+          <div class="space-y-2 pt-3 border-t border-neutral-100 dark:border-[#202020]">
+            <div class="grid grid-cols-2 gap-2">
+              <button onclick="simulateScan('A4 7B 19 0C')" class="px-2.5 py-1.5 text-xs font-bold rounded-xl bg-neutral-900 text-white dark:bg-white dark:text-black hover:bg-neutral-800 dark:hover:bg-neutral-200 transition-all flex items-center justify-center gap-1">
+                <span>⚡ Test Valid</span>
+              </button>
+              <button onclick="simulateScan('E9 42 11 8F')" class="px-2.5 py-1.5 text-xs font-bold rounded-xl bg-neutral-200 dark:bg-[#1c1c1c] hover:bg-neutral-300 dark:hover:bg-[#282828] text-neutral-800 dark:text-neutral-200 border border-neutral-300 dark:border-[#333333] transition-all flex items-center justify-center gap-1">
+                <span>✕ Test Deny</span>
+              </button>
+            </div>
+            <button onclick="openTestScanModal()" class="w-full py-1.5 px-3 text-xs font-bold rounded-xl bg-neutral-800 hover:bg-neutral-700 text-white dark:bg-[#1c1c1c] dark:hover:bg-[#282828] dark:border dark:border-[#303030] shadow-sm transition-all flex items-center justify-center gap-1.5">
+              <svg class="w-3.5 h-3.5 text-neutral-300 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+              <span>More Test Badges...</span>
+            </button>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- ========================================== -->
+    <!-- 3. INTERACTIVE 3D GATE SIMULATION VIEWPORT -->
+    <!-- ========================================== -->
+    <section class="bg-white dark:bg-[#121212] border border-neutral-200 dark:border-[#242424] rounded-2xl shadow-sm overflow-hidden transition-all">
+      
+      <!-- 3D Header & State Overlay Bar -->
+      <div class="p-3.5 sm:px-5 flex flex-wrap items-center justify-between gap-3 border-b border-neutral-100 dark:border-[#202020] bg-neutral-50/50 dark:bg-[#0f0f0f]">
+        
+        <div class="flex items-center gap-3">
+          <div class="flex items-center gap-2">
+            <!-- Gate Indicator Light Dot (Red when closed, Green when open) -->
+            <span class="relative flex h-3 w-3">
+              <span id="gate-indicator-ping" class="hidden absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75 animate-ping"></span>
+              <span id="gate-indicator-dot" class="relative inline-flex rounded-full h-3 w-3 bg-rose-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]"></span>
+            </span>
+            <span class="text-xs font-bold uppercase tracking-wider text-neutral-900 dark:text-white">
+              3D Security Speed Gate
+            </span>
+          </div>
+
+          <span id="gate-state-pill" class="text-[11px] font-mono px-2.5 py-0.5 rounded-full font-bold bg-neutral-200 dark:bg-[#1c1c1c] text-neutral-800 dark:text-white border border-neutral-300 dark:border-[#2c2c2c]">
+            GATE SECURED
+          </span>
+        </div>
+
+        <!-- 10-Second Auto-Close Countdown Pill -->
+        <div class="flex items-center gap-2.5">
+          <div id="gate-countdown-container" class="hidden items-center gap-2 px-3 py-1 rounded-xl bg-black text-white dark:bg-white dark:text-black font-mono text-xs font-bold shadow-md animate-pulse">
+            <svg class="w-3.5 h-3.5 animate-spin" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+            </svg>
+            <span id="gate-countdown-text">Closing in 10s...</span>
+          </div>
+
+          <button onclick="resetGate3DCamera()" title="Reset Camera Angle" class="px-2.5 py-1 text-xs font-bold rounded-lg border border-neutral-300 dark:border-[#2e2e2e] bg-white dark:bg-[#181818] text-neutral-700 dark:text-white hover:bg-neutral-100 dark:hover:bg-[#222222] transition-colors flex items-center gap-1 shadow-sm">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
+            </svg>
+            <span>Reset View</span>
+          </button>
+        </div>
+
+      </div>
+
+      <!-- 3D Canvas Viewport (Height 360px) -->
+      <div class="relative w-full h-[360px] bg-neutral-100 dark:bg-[#080808] overflow-hidden select-none">
+        
+        <!-- Three.js Canvas Container -->
+        <div id="gate-canvas-container" class="w-full h-full"></div>
+
+        <!-- Subtle Navigation Controls Hint -->
+        <div class="absolute bottom-3 left-4 pointer-events-none text-[11px] font-mono text-neutral-400 dark:text-neutral-500 bg-white/70 dark:bg-black/60 backdrop-blur-sm px-2.5 py-1 rounded-lg border border-neutral-200/50 dark:border-neutral-800/60 shadow-sm flex items-center gap-2">
+          <span>🖱️ Left-click + drag to rotate • Scroll to zoom</span>
+        </div>
+
+        <!-- Quick 3D Actuation Buttons (Floating bottom right) -->
+        <div class="absolute bottom-3 right-4 flex items-center gap-2">
+          <button onclick="sendManualCommand('UNLOCK')" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-black text-white hover:bg-neutral-800 dark:bg-white dark:text-black dark:hover:bg-neutral-200 shadow-lg flex items-center gap-1.5 transition-all active:scale-95">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z" />
+            </svg>
+            <span>Open (10s)</span>
+          </button>
+          <button onclick="sendManualCommand('LOCK')" class="px-3 py-1.5 text-xs font-bold rounded-xl bg-neutral-200 hover:bg-neutral-300 text-black dark:bg-[#1a1a1a] dark:text-white dark:hover:bg-[#262626] border border-neutral-300 dark:border-[#2e2e2e] shadow-lg flex items-center gap-1.5 transition-all active:scale-95">
+            <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+            </svg>
+            <span>Close Gate</span>
+          </button>
+        </div>
+
+        <!-- Smooth Progress Bar for 10-Second Countdown -->
+        <div id="gate-progress-container" class="hidden absolute top-0 left-0 right-0 h-1 bg-neutral-300/30 dark:bg-neutral-800">
+          <div id="gate-progress-bar" class="h-full bg-emerald-500 dark:bg-white transition-all duration-1000 ease-linear w-full"></div>
+        </div>
+
+      </div>
+
+    </section>
+
+    <!-- ========================================== -->
+    <!-- 4. USERS & ADD NEW CARD + ACTIVITY HISTORY -->
+    <!-- ========================================== -->
+    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+
+      <!-- LEFT SIDE: USERS & ADD NEW CARD (7 cols) -->
+      <section class="lg:col-span-7 space-y-6">
+
+        <!-- ADD USER FORM -->
+        <div class="bg-white dark:bg-[#121212] border border-neutral-200 dark:border-[#242424] rounded-2xl p-5 shadow-sm">
+          <div class="flex items-center justify-between pb-3 border-b border-neutral-100 dark:border-[#202020] mb-4">
+            <h2 class="text-sm font-bold text-neutral-900 dark:text-white flex items-center gap-2">
+              <svg class="w-4 h-4 text-neutral-700 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
+              </svg>
+              Add Authorized User / Card
+            </h2>
+            <button type="button" onclick="useLastScannedCard()" class="text-xs font-bold px-2.5 py-1 rounded-lg bg-neutral-200 dark:bg-[#1c1c1c] text-neutral-800 dark:text-white hover:bg-neutral-300 dark:hover:bg-[#282828] border border-neutral-300 dark:border-[#333333] transition-all flex items-center gap-1 shadow-sm">
+              <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+              </svg>
+              Use Last Scanned Card
+            </button>
+          </div>
+
+          <form id="add-user-form" onsubmit="handleUserSubmit(event)" class="space-y-3.5">
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <!-- Name Input -->
+              <div>
+                <label class="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+                  Full Name <span class="text-neutral-400 dark:text-white">*</span>
+                </label>
+                <input id="form-user-name" type="text" required placeholder="e.g. John Doe" class="w-full text-xs bg-neutral-50 dark:bg-black border border-neutral-200 dark:border-[#282828] rounded-xl px-3 py-2 text-neutral-800 dark:text-white placeholder:text-neutral-400 dark:placeholder:text-neutral-600 focus:outline-none focus:border-black dark:focus:border-white shadow-sm transition-colors">
+              </div>
+
+              <!-- Card ID Input -->
+              <div>
+                <label class="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1 flex items-center justify-between">
+                  <span>Card ID (Hex UID) <span class="text-neutral-400 dark:text-white">*</span></span>
+                  <button type="button" onclick="generateRandomUID()" class="text-[11px] text-neutral-600 dark:text-neutral-300 hover:underline">Random ID</button>
+                </label>
+                <input id="form-card-id" type="text" required placeholder="e.g. A4 7B 19 0C" maxlength="14" class="w-full text-xs font-mono uppercase bg-neutral-50 dark:bg-black border border-neutral-200 dark:border-[#282828] rounded-xl px-3 py-2 text-neutral-800 dark:text-white placeholder:text-neutral-400 dark:placeholder:text-neutral-600 focus:outline-none focus:border-black dark:focus:border-white shadow-sm transition-colors">
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              <!-- Access Level -->
+              <div>
+                <label class="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+                  Access Level
+                </label>
+                <select id="form-access-level" class="w-full text-xs bg-neutral-50 dark:bg-black border border-neutral-200 dark:border-[#282828] rounded-xl px-3 py-2 text-neutral-800 dark:text-white focus:outline-none focus:border-black dark:focus:border-white shadow-sm transition-colors cursor-pointer">
+                  <option value="Full Access">Full Access (24/7)</option>
+                  <option value="Guest">Guest (Standard Hours)</option>
+                  <option value="Staff">Staff (Office Hours)</option>
+                  <option value="Admin">Administrator (Master)</option>
+                </select>
+              </div>
+
+              <!-- Department / Role -->
+              <div>
+                <label class="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+                  Department / Note (Optional)
+                </label>
+                <input id="form-user-note" type="text" placeholder="e.g. Operations / Contractor" class="w-full text-xs bg-neutral-50 dark:bg-black border border-neutral-200 dark:border-[#282828] rounded-xl px-3 py-2 text-neutral-800 dark:text-white placeholder:text-neutral-400 dark:placeholder:text-neutral-600 focus:outline-none focus:border-black dark:focus:border-white shadow-sm transition-colors">
+              </div>
+            </div>
+
+            <!-- Submit Button -->
+            <div class="flex justify-end pt-1">
+              <button type="submit" class="px-4 py-2 text-xs font-bold rounded-xl bg-black hover:bg-neutral-800 text-white dark:bg-white dark:hover:bg-neutral-200 dark:text-black shadow-md transition-all flex items-center gap-1.5 active:scale-95">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+                </svg>
+                <span>Save Authorized User</span>
+              </button>
+            </div>
+          </form>
+        </div>
+
+        <!-- USERS LIST -->
+        <div class="bg-white dark:bg-[#121212] border border-neutral-200 dark:border-[#242424] rounded-2xl p-5 shadow-sm">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-neutral-100 dark:border-[#202020]">
+            <div class="flex items-center gap-2">
+              <h2 class="text-sm font-bold text-neutral-900 dark:text-white flex items-center gap-2">
+                <svg class="w-4 h-4 text-neutral-700 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
+                </svg>
+                Authorized Users
+              </h2>
+              <span id="user-count-badge" class="px-2 py-0.5 rounded-full text-xs font-mono font-bold bg-neutral-200 dark:bg-[#1c1c1c] text-neutral-800 dark:text-white border border-neutral-300 dark:border-[#2e2e2e]">
+                4 Users
+              </span>
+            </div>
+
+            <!-- Search Users -->
+            <div class="relative w-full sm:w-60">
+              <svg class="w-3.5 h-3.5 absolute left-3 top-2.5 text-neutral-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+              </svg>
+              <input id="user-search-input" oninput="renderUsersTable()" type="text" placeholder="Search by name or UID..." class="w-full text-xs bg-neutral-50 dark:bg-black border border-neutral-200 dark:border-[#282828] rounded-xl pl-9 pr-3 py-2 text-neutral-800 dark:text-white placeholder:text-neutral-400 dark:placeholder:text-neutral-600 focus:outline-none focus:border-black dark:focus:border-white transition-colors">
+            </div>
+          </div>
+
+          <!-- Table Container -->
+          <div class="overflow-x-auto mt-3">
+            <table class="w-full text-left text-xs border-collapse">
+              <thead>
+                <tr class="text-neutral-400 dark:text-neutral-400 border-b border-neutral-100 dark:border-[#202020] font-bold uppercase tracking-wider text-[11px]">
+                  <th class="py-2.5 px-3">Card ID</th>
+                  <th class="py-2.5 px-3">Name</th>
+                  <th class="py-2.5 px-3">Access Level</th>
+                  <th class="py-2.5 px-3 text-right">Actions</th>
+                </tr>
+              </thead>
+              <tbody id="users-table-body" class="divide-y divide-neutral-100 dark:divide-[#202020]">
+                <!-- Dynamically populated by JS -->
+              </tbody>
+            </table>
+          </div>
+
+          <div id="no-users-message" class="hidden text-center py-8 text-xs text-neutral-400">
+            No authorized users match your search query.
+          </div>
+        </div>
+
+      </section>
+
+      <!-- RIGHT SIDE: ACTIVITY HISTORY (5 cols) -->
+      <section class="lg:col-span-5 space-y-6">
+        <div class="bg-white dark:bg-[#121212] border border-neutral-200 dark:border-[#242424] rounded-2xl p-5 shadow-sm flex flex-col h-full">
+          
+          <div class="flex items-center justify-between pb-3 border-b border-neutral-100 dark:border-[#202020] mb-3">
+            <div class="flex items-center gap-2">
+              <h2 class="text-sm font-bold text-neutral-900 dark:text-white flex items-center gap-2">
+                <svg class="w-4 h-4 text-neutral-700 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                </svg>
+                Activity History
+              </h2>
+              <span id="log-count-badge" class="px-2 py-0.5 rounded-full text-xs font-mono font-bold bg-neutral-200 dark:bg-[#1c1c1c] text-neutral-800 dark:text-white border border-neutral-300 dark:border-[#2e2e2e]">
+                0
+              </span>
+            </div>
+
+            <!-- Clear & Export Actions -->
+            <div class="flex items-center gap-1.5">
+              <button onclick="exportLogsCSV()" title="Export CSV" class="p-1.5 text-neutral-400 hover:text-black dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-[#1c1c1c] rounded-lg transition-colors">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                </svg>
+              </button>
+              <button onclick="clearActivityLogs()" title="Clear History" class="p-1.5 text-neutral-400 hover:text-black dark:hover:text-white hover:bg-neutral-100 dark:hover:bg-[#1c1c1c] rounded-lg transition-colors">
+                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          <!-- Quick Filters in Monochrome -->
+          <div class="flex items-center gap-2 mb-3">
+            <button id="filter-btn-all" onclick="setLogFilter('all')" class="flex-1 py-1.5 text-xs font-bold rounded-xl bg-black text-white dark:bg-white dark:text-black shadow-sm transition-all text-center">
+              All (<span id="count-all">0</span>)
+            </button>
+            <button id="filter-btn-allowed" onclick="setLogFilter('allowed')" class="flex-1 py-1.5 text-xs font-bold rounded-xl bg-neutral-200 dark:bg-[#1c1c1c] text-neutral-700 dark:text-neutral-300 hover:text-black dark:hover:text-white border border-neutral-300 dark:border-[#2e2e2e] transition-all text-center">
+              Allowed (<span id="count-allowed">0</span>)
+            </button>
+            <button id="filter-btn-blocked" onclick="setLogFilter('blocked')" class="flex-1 py-1.5 text-xs font-bold rounded-xl bg-neutral-200 dark:bg-[#1c1c1c] text-neutral-700 dark:text-neutral-300 hover:text-black dark:hover:text-white border border-neutral-300 dark:border-[#2e2e2e] transition-all text-center">
+              Blocked (<span id="count-blocked">0</span>)
+            </button>
+          </div>
+
+          <!-- Activity Log Feed -->
+          <div id="activity-log-container" class="space-y-2.5 overflow-y-auto max-h-[500px] pr-1">
+            <!-- Dynamically populated log cards -->
+          </div>
+
+          <div id="no-logs-message" class="hidden text-center py-12 text-xs text-neutral-400">
+            No activity records to display yet. Scan a card or tap a test button!
+          </div>
+
+        </div>
+      </section>
+
+    </div>
+
+    <!-- ========================================== -->
+    <!-- 5. SERIAL MONITOR / CONSOLE (COLLAPSIBLE)  -->
+    <!-- ========================================== -->
+    <section class="bg-white dark:bg-[#121212] border border-neutral-200 dark:border-[#242424] rounded-2xl shadow-sm overflow-hidden">
+      <div class="p-3.5 sm:px-5 flex items-center justify-between border-b border-neutral-100 dark:border-[#202020] cursor-pointer select-none" onclick="toggleSerialMonitor()">
+        <div class="flex items-center gap-2.5">
+          <div class="w-2.5 h-2.5 rounded-full bg-black dark:bg-white"></div>
+          <h3 class="text-xs font-bold uppercase tracking-wider text-neutral-800 dark:text-white">
+            Serial Telemetry Terminal
+          </h3>
+          <span class="text-[11px] text-neutral-400 font-mono hidden sm:inline">
+            USB Port @ 9600 baud
+          </span>
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" onclick="event.stopPropagation(); clearSerialLog();" class="text-[11px] text-neutral-400 hover:text-black dark:hover:text-white px-2 py-0.5 rounded hover:bg-neutral-100 dark:hover:bg-[#1c1c1c] transition-colors">
+            Clear
+          </button>
+          <svg id="serial-terminal-chevron" class="w-4 h-4 text-neutral-400 transform transition-transform" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 9l-7 7-7-7" />
+          </svg>
+        </div>
+      </div>
+
+      <div id="serial-terminal-panel" class="p-4 bg-black text-neutral-300 font-mono text-xs">
+        <div id="serial-terminal-output" class="h-32 overflow-y-auto space-y-1 pr-2 select-text">
+          <div class="text-neutral-500">// Terminal initialized. Connect Arduino via USB to view raw live serial stream.</div>
+        </div>
+
+        <div class="mt-3 pt-3 border-t border-[#222222] flex gap-2">
+          <input id="serial-manual-input" type="text" placeholder="Type serial command (e.g. UNLOCK, LOCK, STATUS, PING)..." onkeydown="if(event.key==='Enter') sendCustomSerialCommand()" class="flex-1 bg-[#121212] border border-[#262626] rounded-lg px-3 py-1.5 text-xs text-white placeholder:text-neutral-600 focus:outline-none focus:border-white font-mono">
+          <button onclick="sendCustomSerialCommand()" class="px-3.5 py-1.5 rounded-lg bg-white hover:bg-neutral-200 text-black font-bold text-xs transition-colors shrink-0">
+            Send
+          </button>
+        </div>
+      </div>
+    </section>
+
+  </main>
+
+  <!-- ========================================== -->
+  <!-- MODAL: TEST SCANNER MODAL                  -->
+  <!-- ========================================== -->
+  <div id="test-scan-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+    <div class="bg-white dark:bg-[#121212] border border-neutral-200 dark:border-[#282828] rounded-2xl max-w-md w-full p-6 shadow-2xl space-y-5">
+      <div class="flex items-center justify-between pb-3 border-b border-neutral-100 dark:border-[#202020]">
+        <h3 class="text-sm font-bold text-neutral-900 dark:text-white flex items-center gap-2">
+          <svg class="w-4 h-4 text-neutral-700 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+          </svg>
+          Quick Test Badges
+        </h3>
+        <button onclick="closeTestScanModal()" class="text-neutral-400 hover:text-black dark:hover:text-white font-bold text-lg">✕</button>
+      </div>
+
+      <p class="text-xs text-neutral-500 dark:text-neutral-400">
+        Click any badge below to instantly simulate an RFID card tap as if read by the physical MFRC522:
+      </p>
+
+      <div class="space-y-2 max-h-60 overflow-y-auto pr-1" id="test-cards-list">
+        <!-- Rendered by JS -->
+      </div>
+
+      <div class="pt-3 border-t border-neutral-100 dark:border-[#202020]">
+        <label class="block text-xs font-medium text-neutral-600 dark:text-neutral-400 mb-1">
+          Custom Card UID (Hex)
+        </label>
+        <div class="flex gap-2">
+          <input id="custom-test-uid" type="text" placeholder="e.g. 5C 82 91 3F" maxlength="14" class="flex-1 text-xs font-mono uppercase bg-neutral-50 dark:bg-black border border-neutral-200 dark:border-[#282828] rounded-xl px-3 py-2 text-neutral-800 dark:text-white focus:outline-none focus:border-black dark:focus:border-white">
+          <button onclick="simulateCustomInputScan()" class="px-4 py-2 text-xs font-bold rounded-xl bg-black text-white dark:bg-white dark:text-black hover:bg-neutral-800 dark:hover:bg-neutral-200 shrink-0 shadow-sm transition-all">
+            Simulate Tap
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ========================================== -->
+  <!-- MODAL: ARDUINO SETUP & WIRING GUIDE        -->
+  <!-- ========================================== -->
+  <div id="arduino-guide-modal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
+    <div class="bg-white dark:bg-[#121212] border border-neutral-200 dark:border-[#282828] rounded-2xl max-w-2xl w-full p-6 shadow-2xl space-y-4 max-h-[90vh] flex flex-col">
+      <div class="flex items-center justify-between pb-3 border-b border-neutral-100 dark:border-[#202020] shrink-0">
+        <h3 class="text-sm font-bold text-neutral-900 dark:text-white flex items-center gap-2">
+          <svg class="w-4 h-4 text-neutral-700 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 20l4-16m4 4l4 4-4 4M6 16l-4-4 4-4" />
+          </svg>
+          Arduino Uno / Nano + MFRC522 Setup Guide
+        </h3>
+        <button onclick="closeArduinoGuideModal()" class="text-neutral-400 hover:text-black dark:hover:text-white font-bold text-lg">✕</button>
+      </div>
+
+      <div class="overflow-y-auto space-y-4 text-xs text-neutral-600 dark:text-neutral-300 pr-2">
+        <div>
+          <h4 class="font-bold text-neutral-900 dark:text-white mb-1.5 flex items-center gap-1.5">
+            <span class="w-1.5 h-1.5 rounded-full bg-neutral-900 dark:bg-white"></span>
+            1. Hardware SPI Pinout (MFRC522 to Arduino)
+          </h4>
+          <div class="overflow-x-auto rounded-xl border border-neutral-200 dark:border-[#282828]">
+            <table class="w-full text-left border-collapse text-[11px]">
+              <thead class="bg-neutral-50 dark:bg-black font-bold text-neutral-500 dark:text-neutral-400">
+                <tr>
+                  <th class="p-2 border-b border-neutral-200 dark:border-[#282828]">MFRC522 Pin</th>
+                  <th class="p-2 border-b border-neutral-200 dark:border-[#282828]">Arduino Uno / Nano</th>
+                  <th class="p-2 border-b border-neutral-200 dark:border-[#282828]">Notes</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-neutral-100 dark:divide-[#242424] font-mono">
+                <tr><td class="p-2 font-bold text-black dark:text-white">VCC</td><td class="p-2 text-black dark:text-white">3.3V</td><td class="p-2 font-sans font-bold text-black dark:text-white">⚠️ Connect to 3.3V ONLY (NOT 5V)</td></tr>
+                <tr><td class="p-2">RST</td><td class="p-2">D9</td><td class="p-2 font-sans">Reset pin</td></tr>
+                <tr><td class="p-2">GND</td><td class="p-2">GND</td><td class="p-2 font-sans">Ground</td></tr>
+                <tr><td class="p-2">MISO</td><td class="p-2">D12</td><td class="p-2 font-sans">SPI Master In Slave Out</td></tr>
+                <tr><td class="p-2">MOSI</td><td class="p-2">D11</td><td class="p-2 font-sans">SPI Master Out Slave In</td></tr>
+                <tr><td class="p-2">SCK</td><td class="p-2">D13</td><td class="p-2 font-sans">SPI Serial Clock</td></tr>
+                <tr><td class="p-2">SDA (SS)</td><td class="p-2">D10</td><td class="p-2 font-sans">SPI Slave Select</td></tr>
+                <tr class="bg-neutral-50 dark:bg-[#181818]"><td class="p-2 font-sans font-semibold">Relay Pin</td><td class="p-2">D7</td><td class="p-2 font-sans">Controls door lock relay</td></tr>
+                <tr class="bg-neutral-50 dark:bg-[#181818]"><td class="p-2 font-sans font-semibold">Green LED</td><td class="p-2">D4</td><td class="p-2 font-sans">Access Granted LED (via 220Ω)</td></tr>
+                <tr class="bg-neutral-50 dark:bg-[#181818]"><td class="p-2 font-sans font-semibold">Red LED</td><td class="p-2">D5</td><td class="p-2 font-sans">Access Denied LED (via 220Ω)</td></tr>
+                <tr class="bg-neutral-50 dark:bg-[#181818]"><td class="p-2 font-sans font-semibold">Buzzer</td><td class="p-2">D6</td><td class="p-2 font-sans">Piezo Buzzer</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div>
+          <h4 class="font-bold text-neutral-900 dark:text-white mb-1.5 flex items-center gap-1.5">
+            <span class="w-1.5 h-1.5 rounded-full bg-neutral-900 dark:bg-white"></span>
+            2. USB Serial Protocol (9600 Baud)
+          </h4>
+          <p class="leading-relaxed mb-2">
+            The Arduino transmits simple newline-delimited strings to this dashboard:
+          </p>
+          <ul class="list-disc list-inside space-y-1 font-mono text-[11px] bg-neutral-50 dark:bg-black p-2.5 rounded-xl border border-neutral-200 dark:border-[#282828]">
+            <li><span class="text-black dark:text-white font-bold">UID:A4 7B 19 0C</span> &rarr; Sent when any RFID card touches reader</li>
+            <li><span class="text-black dark:text-white font-bold">UNLOCK</span> &rarr; Received from dashboard to energize lock relay (10s window)</li>
+            <li><span class="text-black dark:text-white font-bold">LOCK</span> &rarr; Received from dashboard to secure lock relay</li>
+            <li><span class="text-black dark:text-white font-bold">DENIED</span> &rarr; Received from dashboard to trigger denial beeps/LED</li>
+          </ul>
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <h4 class="font-bold text-neutral-900 dark:text-white flex items-center gap-1.5">
+              <span class="w-1.5 h-1.5 rounded-full bg-neutral-900 dark:bg-white"></span>
+              3. Ready-to-Flash Arduino Code (.ino)
+            </h4>
+            <button onclick="copyArduinoCode()" class="px-2.5 py-1 text-[11px] font-bold rounded-lg bg-black text-white dark:bg-white dark:text-black hover:bg-neutral-800 dark:hover:bg-neutral-200 transition-all flex items-center gap-1">
+              <svg id="copy-code-icon" class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" />
+              </svg>
+              <span id="copy-code-text">Copy Code</span>
+            </button>
+          </div>
+          <p class="text-[11px] text-neutral-500 mb-2">
+            Install the <strong>MFRC522 by GithubCommunity</strong> library in the Arduino Library Manager, paste this code, and upload.
+          </p>
+          <pre id="arduino-code-block" class="bg-black text-neutral-200 font-mono text-[11px] p-3 rounded-xl border border-[#282828] max-h-48 overflow-y-auto select-all leading-tight"></pre>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- TOAST NOTIFICATION CONTAINER -->
+  <div id="toast-container" class="fixed bottom-5 right-5 z-50 space-y-2 pointer-events-none"></div>
+
+  <!-- ========================================== -->
+  <!-- JAVASCRIPT APPLICATION LOGIC               -->
+  <!-- ========================================== -->
+  <script>
+    /* ==========================================================================
+       MONOCHROME RFID ACCESS HUB & 3D GATE CONTROLLER
+       ========================================================================== */
+
+    // Initial Default Authorized Users
+    const DEFAULT_USERS = [
+      { id: 'A4 7B 19 0C', name: 'Sarah Connor', level: 'Full Access', note: 'Security Team Lead', created: '2026-11-10' },
+      { id: '1B 99 A5 6F', name: 'Dr. Miles Bennett', level: 'Admin', note: 'Cybernetics Director', created: '2026-11-11' },
+      { id: '7D 1E 84 C0', name: 'Alex Murphy', level: 'Staff', note: 'Robotics Engineering', created: '2026-11-12' },
+      { id: '3E D8 17 74', name: 'Dana Scully', level: 'Guest', note: 'Visitor Pass (Badge #04)', created: '2026-11-14' }
+    ];
+
+    // Initial Default Activity Logs
+    const DEFAULT_LOGS = [
+      { id: 'log-1', time: '12:20:15 PM', date: '2026-11-17', uid: 'A4 7B 19 0C', name: 'Sarah Connor', status: 'Allowed', method: 'MFRC522 Scan' },
+      { id: 'log-2', time: '12:15:42 PM', date: '2026-11-17', uid: '7D 1E 84 C0', name: 'Alex Murphy', status: 'Allowed', method: 'MFRC522 Scan' },
+      { id: 'log-3', time: '12:08:19 PM', date: '2026-11-17', uid: 'E9 42 11 8F', name: 'Unknown Card', status: 'Blocked', method: 'MFRC522 Scan' }
+    ];
+
+    // Application State
+    let appState = {
+      users: JSON.parse(localStorage.getItem('rfid_users') || JSON.stringify(DEFAULT_USERS)),
+      logs: JSON.parse(localStorage.getItem('rfid_logs') || JSON.stringify(DEFAULT_LOGS)),
+      activeLogFilter: 'all',
+      isDoorLocked: true,
+      lastScannedUID: 'A4 7B 19 0C',
+      lastScannedOwner: 'Sarah Connor',
+      lastScannedLevel: 'Full Access • Security Team Lead',
+      lastScannedTime: '12:20:15 PM',
+      soundEnabled: localStorage.getItem('rfid_sound') !== 'false',
+      darkMode: localStorage.getItem('rfid_theme') !== 'light',
+      serialConnected: false,
+      serialPort: null,
+      serialReader: null,
+      serialWriter: null,
+      serialInputDone: null,
+      serialOutputDone: null,
+      serialOutputStream: null,
+      autoRelockTimeout: null,
+      countdownTimer: null,
+      countdownSecondsLeft: 10
+    };
+
+    let audioCtx = null;
+
+    /* ==========================================================================
+       THREE.JS 3D GATE SIMULATION SYSTEM
+       ========================================================================== */
+    let scene, camera, renderer, controls;
+    let leftWingPivot, rightWingPivot;
+    let leftStatusLightMesh, rightStatusLightMesh;
+    let leftPointLight, rightPointLight;
+    let gateTargetAngle = 0; // 0 = closed, Math.PI / 2.2 = open
+    let gateCurrentAngle = 0;
+    let gateOpen = false;
+    let groundPlaneMesh, ambientLight, dirLight;
+
+    function init3DGate() {
+      const container = document.getElementById('gate-canvas-container');
+      if (!container || !window.THREE) return;
+
+      const width = container.clientWidth || 800;
+      const height = container.clientHeight || 360;
+
+      // 1. Scene
+      scene = new THREE.Scene();
+      const isDark = document.documentElement.classList.contains('dark');
+      scene.background = new THREE.Color(isDark ? 0x080808 : 0xf2f2f2);
+      scene.fog = new THREE.Fog(isDark ? 0x080808 : 0xf2f2f2, 8, 22);
+
+      // 2. Camera
+      camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
+      camera.position.set(3.8, 3.2, 5.2);
+
+      // 3. Renderer with soft shadow maps
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setSize(width, height);
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+      renderer.shadowMap.enabled = true;
+      renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+      renderer.domElement.id = 'gate-3d-canvas';
+      container.appendChild(renderer.domElement);
+
+      // 4. OrbitControls (Smooth mouse rotation & zoom)
+      if (window.THREE.OrbitControls) {
+        controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+        controls.dampingFactor = 0.05;
+        controls.target.set(0, 0.85, 0);
+        controls.maxPolarAngle = Math.PI / 2 - 0.04; // Don't go underneath floor
+        controls.minDistance = 3.2;
+        controls.maxDistance = 10.5;
+        controls.update();
+      }
+
+      // 5. Lighting
+      ambientLight = new THREE.AmbientLight(0xffffff, isDark ? 0.75 : 0.95);
+      scene.add(ambientLight);
+
+      dirLight = new THREE.DirectionalLight(0xffffff, isDark ? 1.1 : 1.3);
+      dirLight.position.set(5, 9, 4);
+      dirLight.castShadow = true;
+      dirLight.shadow.mapSize.width = 1024;
+      dirLight.shadow.mapSize.height = 1024;
+      dirLight.shadow.camera.near = 0.5;
+      dirLight.shadow.camera.far = 25;
+      dirLight.shadow.camera.left = -4;
+      dirLight.shadow.camera.right = 4;
+      dirLight.shadow.camera.top = 4;
+      dirLight.shadow.camera.bottom = -4;
+      dirLight.shadow.bias = -0.001;
+      scene.add(dirLight);
+
+      // 6. Build Security Speed Gate Geometry
+      buildGateGeometry(isDark);
+
+      // 7. Resize Observer
+      window.addEventListener('resize', onWindowResize);
+
+      // 8. Animation Loop
+      animate3DGate();
+    }
+
+    function buildGateGeometry(isDark) {
+      // Materials
+      const pedestalMat = new THREE.MeshStandardMaterial({
+        color: isDark ? 0x181818 : 0x2b2b2b,
+        metalness: 0.6,
+        roughness: 0.35
+      });
+
+      const metalTrimMat = new THREE.MeshStandardMaterial({
+        color: isDark ? 0x333333 : 0x737373,
+        metalness: 0.85,
+        roughness: 0.2
+      });
+
+      const glassWingMat = new THREE.MeshPhysicalMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: isDark ? 0.65 : 0.75,
+        roughness: 0.1,
+        metalness: 0.1,
+        transmission: 0.8,
+        ior: 1.45,
+        side: THREE.DoubleSide
+      });
+
+      // Ground plane
+      const groundGeo = new THREE.PlaneGeometry(24, 24);
+      const groundMat = new THREE.MeshStandardMaterial({
+        color: isDark ? 0x0d0d0d : 0xe6e6e6,
+        roughness: 0.8,
+        metalness: 0.1
+      });
+      groundPlaneMesh = new THREE.Mesh(groundGeo, groundMat);
+      groundPlaneMesh.rotation.x = -Math.PI / 2;
+      groundPlaneMesh.position.y = 0;
+      groundPlaneMesh.receiveShadow = true;
+      scene.add(groundPlaneMesh);
+
+      // Walkway Lane Decals on Floor
+      const laneGroup = new THREE.Group();
+      const laneLineMat = new THREE.MeshBasicMaterial({
+        color: isDark ? 0x242424 : 0xd0d0d0,
+        side: THREE.DoubleSide
+      });
+      // Lane border lines
+      for (let x of [-1.15, 1.15]) {
+        const lineGeo = new THREE.PlaneGeometry(0.04, 5);
+        const lineMesh = new THREE.Mesh(lineGeo, laneLineMat);
+        lineMesh.rotation.x = -Math.PI / 2;
+        lineMesh.position.set(x, 0.002, 0);
+        laneGroup.add(lineMesh);
+      }
+      // Directional arrow on floor
+      const arrowGeo = new THREE.PlaneGeometry(0.3, 0.6);
+      const arrowMat = new THREE.MeshBasicMaterial({
+        color: isDark ? 0x262626 : 0xd8d8d8,
+        side: THREE.DoubleSide
+      });
+      const arrowMesh = new THREE.Mesh(arrowGeo, arrowMat);
+      arrowMesh.rotation.x = -Math.PI / 2;
+      arrowMesh.position.set(0, 0.003, 1.2);
+      laneGroup.add(arrowMesh);
+      scene.add(laneGroup);
+
+      // PEDESTAL LEFT (-1.15m) & PEDESTAL RIGHT (+1.15m)
+      const pedestalWidth = 0.34;
+      const pedestalHeight = 1.15;
+      const pedestalDepth = 1.35;
+      const pedestalGeo = new THREE.BoxGeometry(pedestalWidth, pedestalHeight, pedestalDepth);
+
+      // Left Pedestal
+      const leftPedestal = new THREE.Mesh(pedestalGeo, pedestalMat);
+      leftPedestal.position.set(-1.15, pedestalHeight / 2, 0);
+      leftPedestal.castShadow = true;
+      leftPedestal.receiveShadow = true;
+      scene.add(leftPedestal);
+
+      // Right Pedestal
+      const rightPedestal = new THREE.Mesh(pedestalGeo, pedestalMat);
+      rightPedestal.position.set(1.15, pedestalHeight / 2, 0);
+      rightPedestal.castShadow = true;
+      rightPedestal.receiveShadow = true;
+      scene.add(rightPedestal);
+
+      // Top Trim Plate & RFID Card Tap Decal
+      const topPlateGeo = new THREE.BoxGeometry(pedestalWidth + 0.02, 0.03, pedestalDepth + 0.02);
+      for (let xPos of [-1.15, 1.15]) {
+        const topPlate = new THREE.Mesh(topPlateGeo, metalTrimMat);
+        topPlate.position.set(xPos, pedestalHeight + 0.015, 0);
+        topPlate.castShadow = true;
+        scene.add(topPlate);
+
+        // RFID Sensor reader emblem on top
+        const tapReaderGeo = new THREE.CylinderGeometry(0.08, 0.08, 0.01, 24);
+        const tapReaderMat = new THREE.MeshStandardMaterial({
+          color: isDark ? 0x050505 : 0x1f1f1f,
+          metalness: 0.9,
+          roughness: 0.1
+        });
+        const tapReader = new THREE.Mesh(tapReaderGeo, tapReaderMat);
+        tapReader.position.set(xPos, pedestalHeight + 0.035, 0.35);
+        scene.add(tapReader);
+      }
+
+      // STATUS LIGHT INDICATORS (RED = CLOSED, GREEN = OPEN)
+      // Placed on the top post of both pedestals
+      const statusLightGeo = new THREE.CylinderGeometry(0.038, 0.038, 0.04, 16);
+      const initialLightColor = 0xff2222; // Red initially (closed)
+
+      const leftLightMat = new THREE.MeshStandardMaterial({
+        color: initialLightColor,
+        emissive: initialLightColor,
+        emissiveIntensity: 1.8,
+        roughness: 0.2
+      });
+      leftStatusLightMesh = new THREE.Mesh(statusLightGeo, leftLightMat);
+      leftStatusLightMesh.position.set(-1.15, pedestalHeight + 0.05, -0.35);
+      scene.add(leftStatusLightMesh);
+
+      leftPointLight = new THREE.PointLight(initialLightColor, 1.2, 2.5);
+      leftPointLight.position.set(-1.15, pedestalHeight + 0.15, -0.35);
+      scene.add(leftPointLight);
+
+      const rightLightMat = new THREE.MeshStandardMaterial({
+        color: initialLightColor,
+        emissive: initialLightColor,
+        emissiveIntensity: 1.8,
+        roughness: 0.2
+      });
+      rightStatusLightMesh = new THREE.Mesh(statusLightGeo, rightLightMat);
+      rightStatusLightMesh.position.set(1.15, pedestalHeight + 0.05, -0.35);
+      scene.add(rightStatusLightMesh);
+
+      rightPointLight = new THREE.PointLight(initialLightColor, 1.2, 2.5);
+      rightPointLight.position.set(1.15, pedestalHeight + 0.15, -0.35);
+      scene.add(rightPointLight);
+
+      // SWING GATE WINGS (Glass / Acrylic Wings with Pivot Axes)
+      const wingWidth = 0.92;
+      const wingHeight = 0.72;
+      const wingThick = 0.024;
+      const wingGeo = new THREE.BoxGeometry(wingWidth, wingHeight, wingThick);
+
+      // LEFT WING HINGE & PANEL
+      leftWingPivot = new THREE.Group();
+      leftWingPivot.position.set(-0.98, 0.62, 0); // Hinge located inside left pedestal side
+      const leftWingMesh = new THREE.Mesh(wingGeo, glassWingMat);
+      // Offset mesh so it swings outward from the hinge
+      leftWingMesh.position.set(wingWidth / 2, 0, 0);
+      leftWingMesh.castShadow = true;
+      leftWingPivot.add(leftWingMesh);
+
+      // Left wing top frame accent
+      const frameGeo = new THREE.BoxGeometry(wingWidth, 0.02, wingThick + 0.004);
+      const leftFrame = new THREE.Mesh(frameGeo, metalTrimMat);
+      leftFrame.position.set(wingWidth / 2, wingHeight / 2 + 0.01, 0);
+      leftWingPivot.add(leftFrame);
+      scene.add(leftWingPivot);
+
+      // RIGHT WING HINGE & PANEL
+      rightWingPivot = new THREE.Group();
+      rightWingPivot.position.set(0.98, 0.62, 0); // Hinge located inside right pedestal side
+      const rightWingMesh = new THREE.Mesh(wingGeo, glassWingMat);
+      // Offset mesh so it swings outward in opposite direction
+      rightWingMesh.position.set(-wingWidth / 2, 0, 0);
+      rightWingMesh.castShadow = true;
+      rightWingPivot.add(rightWingMesh);
+
+      // Right wing top frame accent
+      const rightFrame = new THREE.Mesh(frameGeo, metalTrimMat);
+      rightFrame.position.set(-wingWidth / 2, wingHeight / 2 + 0.01, 0);
+      rightWingPivot.add(rightFrame);
+      scene.add(rightWingPivot);
+    }
+
+    function onWindowResize() {
+      const container = document.getElementById('gate-canvas-container');
+      if (!container || !renderer || !camera) return;
+      const width = container.clientWidth;
+      const height = container.clientHeight;
+      camera.aspect = width / height;
+      camera.updateProjectionMatrix();
+      renderer.setSize(width, height);
+    }
+
+    function resetGate3DCamera() {
+      if (!camera || !controls) return;
+      camera.position.set(3.8, 3.2, 5.2);
+      controls.target.set(0, 0.85, 0);
+      controls.update();
+    }
+
+    function update3DThemeColors(isDark) {
+      if (!scene || !renderer) return;
+      const bgHex = isDark ? 0x080808 : 0xf2f2f2;
+      scene.background.set(bgHex);
+      if (scene.fog) {
+        scene.fog.color.set(bgHex);
+      }
+      if (groundPlaneMesh) {
+        groundPlaneMesh.material.color.set(isDark ? 0x0d0d0d : 0xe6e6e6);
+      }
+      if (ambientLight) {
+        ambientLight.intensity = isDark ? 0.75 : 0.95;
+      }
+      if (dirLight) {
+        dirLight.intensity = isDark ? 1.1 : 1.3;
+      }
+    }
+
+    // Smooth Animation Frame Loop
+    function animate3DGate() {
+      requestAnimationFrame(animate3DGate);
+
+      // Smooth interpolation for gate swing angle
+      const delta = (gateTargetAngle - gateCurrentAngle) * 0.09;
+      gateCurrentAngle += delta;
+
+      if (leftWingPivot) {
+        // Swings outward (forward)
+        leftWingPivot.rotation.y = gateCurrentAngle;
+      }
+      if (rightWingPivot) {
+        // Swings outward in opposing direction
+        rightWingPivot.rotation.y = -gateCurrentAngle;
+      }
+
+      if (controls) {
+        controls.update();
+      }
+
+      if (renderer && scene && camera) {
+        renderer.render(scene, camera);
+      }
+    }
+
+    // Set Gate 3D Visual State (Open vs Closed)
+    function setGate3DState(isOpen) {
+      gateOpen = isOpen;
+      gateTargetAngle = isOpen ? (Math.PI / 2.2) : 0; // ~82 degree open angle
+
+      // Update 3D Status Light (Green when open, Red when closed)
+      const targetColor = isOpen ? 0x10b981 : 0xef4444; // Emerald green vs crimson red
+      if (leftStatusLightMesh) {
+        leftStatusLightMesh.material.color.setHex(targetColor);
+        leftStatusLightMesh.material.emissive.setHex(targetColor);
+      }
+      if (rightStatusLightMesh) {
+        rightStatusLightMesh.material.color.setHex(targetColor);
+        rightStatusLightMesh.material.emissive.setHex(targetColor);
+      }
+      if (leftPointLight) leftPointLight.color.setHex(targetColor);
+      if (rightPointLight) rightPointLight.color.setHex(targetColor);
+
+      // Update 2D Gate View Overlay Indicators
+      const dot = document.getElementById('gate-indicator-dot');
+      const ping = document.getElementById('gate-indicator-ping');
+      const statePill = document.getElementById('gate-state-pill');
+
+      if (isOpen) {
+        if (dot) {
+          dot.className = 'relative inline-flex rounded-full h-3 w-3 bg-emerald-500 shadow-[0_0_10px_rgba(16,185,129,0.9)]';
+        }
+        if (ping) ping.classList.remove('hidden');
+        if (statePill) {
+          statePill.textContent = 'GATE OPEN (PASS)';
+          statePill.className = 'text-[11px] font-mono px-2.5 py-0.5 rounded-full font-bold bg-emerald-500/10 text-emerald-500 border border-emerald-500/30';
+        }
+      } else {
+        if (dot) {
+          dot.className = 'relative inline-flex rounded-full h-3 w-3 bg-rose-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]';
+        }
+        if (ping) ping.classList.add('hidden');
+        if (statePill) {
+          statePill.textContent = 'GATE SECURED';
+          statePill.className = 'text-[11px] font-mono px-2.5 py-0.5 rounded-full font-bold bg-neutral-200 dark:bg-[#1c1c1c] text-neutral-800 dark:text-white border border-neutral-300 dark:border-[#2c2c2c]';
+        }
+      }
+    }
+
+    /* ==========================================================================
+       10-SECOND COUNTDOWN & AUTO-CLOSE ENGINE
+       ========================================================================== */
+    function start10sGateCountdown() {
+      // Clear any prior active timers
+      stopGateCountdown();
+
+      appState.countdownSecondsLeft = 10;
+      updateCountdownDisplay(appState.countdownSecondsLeft);
+
+      const countdownBox = document.getElementById('gate-countdown-container');
+      const progressContainer = document.getElementById('gate-progress-container');
+      const progressBar = document.getElementById('gate-progress-bar');
+      const lockTimerBadge = document.getElementById('lock-timer-badge');
+
+      if (countdownBox) countdownBox.classList.remove('hidden');
+      if (progressContainer) progressContainer.classList.remove('hidden');
+      if (progressBar) progressBar.style.width = '100%';
+      if (lockTimerBadge) {
+        lockTimerBadge.classList.remove('hidden');
+        lockTimerBadge.textContent = 'Closing in 10s';
+      }
+
+      appState.countdownTimer = setInterval(() => {
+        appState.countdownSecondsLeft--;
+
+        if (appState.countdownSecondsLeft > 0) {
+          updateCountdownDisplay(appState.countdownSecondsLeft);
+          if (progressBar) {
+            progressBar.style.width = `${(appState.countdownSecondsLeft / 10) * 100}%`;
+          }
+          if (lockTimerBadge) {
+            lockTimerBadge.textContent = `Closing in ${appState.countdownSecondsLeft}s`;
+          }
+        } else {
+          // 10 SECONDS ELAPSED: AUTOMATICALLY CLOSE & LOCK
+          stopGateCountdown();
+          executeGateAutoClose();
+        }
+      }, 1000);
+    }
+
+    function stopGateCountdown() {
+      if (appState.countdownTimer) {
+        clearInterval(appState.countdownTimer);
+        appState.countdownTimer = null;
+      }
+      const countdownBox = document.getElementById('gate-countdown-container');
+      const progressContainer = document.getElementById('gate-progress-container');
+      const lockTimerBadge = document.getElementById('lock-timer-badge');
+
+      if (countdownBox) countdownBox.classList.add('hidden');
+      if (progressContainer) progressContainer.classList.add('hidden');
+      if (lockTimerBadge) lockTimerBadge.classList.add('hidden');
+    }
+
+    function updateCountdownDisplay(seconds) {
+      const countdownText = document.getElementById('gate-countdown-text');
+      if (countdownText) {
+        countdownText.textContent = `Closing in ${seconds}s...`;
+      }
+    }
+
+    function executeGateAutoClose() {
+      // 1. Close 3D gate smoothly
+      setGate3DState(false);
+
+      // 2. Update dashboard status
+      updateDoorLockUI(true);
+
+      // 3. Command Arduino to lock
+      sendSerialMessage('LOCK');
+
+      // 4. Acoustic & toast feedback
+      playChime(600, 0.08);
+      showToast('10s elapsed • Gate automatically closed & locked', 'info');
+    }
+
+    /* ==========================================================================
+       INITIALIZATION
+       ========================================================================== */
+    document.addEventListener('DOMContentLoaded', () => {
+      // 1. Theme setup
+      applyTheme(appState.darkMode);
+
+      // 2. Sound state setup
+      updateSoundUI();
+
+      // 3. Render Users Table & Log Feed
+      renderUsersTable();
+      renderActivityLogs();
+      updateLastScannedCardUI();
+
+      // 4. Check Web Serial API support
+      if (!('serial' in navigator)) {
+        const banner = document.getElementById('serial-support-banner');
+        if (banner) banner.classList.remove('hidden');
+      }
+
+      // 5. Load Arduino sketch into modal
+      loadArduinoCodeIntoModal();
+
+      // 6. Initialize 3D Gate Simulation
+      setTimeout(() => {
+        init3DGate();
+      }, 100);
+    });
+
+    /* ==========================================================================
+       THEME & SOUND TOGGLES
+       ========================================================================== */
+    function toggleDarkMode() {
+      appState.darkMode = !appState.darkMode;
+      localStorage.setItem('rfid_theme', appState.darkMode ? 'dark' : 'light');
+      applyTheme(appState.darkMode);
+      renderUsersTable();
+      renderActivityLogs();
+      update3DThemeColors(appState.darkMode);
+    }
+
+    function applyTheme(isDark) {
+      const html = document.documentElement;
+      const sunIcon = document.getElementById('theme-sun-icon');
+      const moonIcon = document.getElementById('theme-moon-icon');
+
+      if (isDark) {
+        html.classList.add('dark');
+        if (sunIcon) sunIcon.classList.remove('hidden');
+        if (moonIcon) moonIcon.classList.add('hidden');
+      } else {
+        html.classList.remove('dark');
+        if (sunIcon) sunIcon.classList.add('hidden');
+        if (moonIcon) moonIcon.classList.remove('hidden');
+      }
+    }
+
+    function toggleSound() {
+      appState.soundEnabled = !appState.soundEnabled;
+      localStorage.setItem('rfid_sound', appState.soundEnabled);
+      updateSoundUI();
+      if (appState.soundEnabled) {
+        initAudio();
+        playChime(880, 0.1, 'sine');
+      }
+      showToast(appState.soundEnabled ? 'Audio Feedback Enabled' : 'Audio Feedback Muted', 'info');
+    }
+
+    function updateSoundUI() {
+      const onIcon = document.getElementById('sound-icon-on');
+      const offIcon = document.getElementById('sound-icon-off');
+      if (appState.soundEnabled) {
+        if (onIcon) onIcon.classList.remove('hidden');
+        if (offIcon) offIcon.classList.add('hidden');
+      } else {
+        if (onIcon) onIcon.classList.add('hidden');
+        if (offIcon) offIcon.classList.remove('hidden');
+      }
+    }
+
+    function initAudio() {
+      if (!audioCtx) {
+        const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+        if (AudioContextClass) {
+          audioCtx = new AudioContextClass();
+        }
+      }
+      if (audioCtx && audioCtx.state === 'suspended') {
+        audioCtx.resume();
+      }
+    }
+
+    function playGrantSound() {
+      if (!appState.soundEnabled) return;
+      initAudio();
+      if (!audioCtx) return;
+      
+      const now = audioCtx.currentTime;
+      const osc1 = audioCtx.createOscillator();
+      const gain1 = audioCtx.createGain();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(1760, now);
+      osc1.frequency.exponentialRampToValueAtTime(2349, now + 0.12);
+      gain1.gain.setValueAtTime(0.2, now);
+      gain1.gain.exponentialRampToValueAtTime(0.001, now + 0.35);
+      osc1.connect(gain1);
+      gain1.connect(audioCtx.destination);
+      osc1.start(now);
+      osc1.stop(now + 0.36);
+    }
+
+    function playDeniedSound() {
+      if (!appState.soundEnabled) return;
+      initAudio();
+      if (!audioCtx) return;
+
+      const now = audioCtx.currentTime;
+      for (let i = 0; i < 2; i++) {
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = 'sawtooth';
+        osc.frequency.setValueAtTime(320, now + (i * 0.14));
+        gain.gain.setValueAtTime(0.25, now + (i * 0.14));
+        gain.gain.exponentialRampToValueAtTime(0.001, now + (i * 0.14) + 0.11);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start(now + (i * 0.14));
+        osc.stop(now + (i * 0.14) + 0.12);
+      }
+    }
+
+    function playChime(freq, dur, type = 'sine') {
+      if (!appState.soundEnabled) return;
+      initAudio();
+      if (!audioCtx) return;
+      const now = audioCtx.currentTime;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, now);
+      gain.gain.setValueAtTime(0.15, now);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+      osc.start(now);
+      osc.stop(now + dur + 0.01);
+    }
+
+    /* ==========================================================================
+       WEB SERIAL API INTEGRATION (CONNECT ARDUINO)
+       ========================================================================== */
+    async function toggleSerialConnection() {
+      if (appState.serialConnected) {
+        await disconnectSerial();
+      } else {
+        await connectSerial();
+      }
+    }
+
+    async function connectSerial() {
+      if (!('serial' in navigator)) {
+        showToast('Web Serial API is not supported in this browser. Please use Chrome or Edge.', 'error');
+        return;
+      }
+
+      try {
+        const port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 9600 });
+
+        appState.serialPort = port;
+        appState.serialConnected = true;
+
+        updateSerialUI(true);
+        logToTerminal('Connected to USB Serial Port @ 9600 baud.', 'system');
+        showToast('Arduino Connected Successfully!', 'success');
+
+        const textEncoder = new TextEncoderStream();
+        appState.serialOutputDone = textEncoder.readable.pipeTo(port.writable);
+        appState.serialOutputStream = textEncoder.writable;
+        appState.serialWriter = textEncoder.writable.getWriter();
+
+        sendSerialMessage('PING');
+        readSerialLoop(port);
+
+        port.addEventListener('disconnect', () => {
+          disconnectSerial();
+          showToast('Arduino USB disconnected.', 'info');
+        });
+
+      } catch (err) {
+        console.error('Serial connection error:', err);
+        if (err.name !== 'NotFoundError') {
+          showToast(`Serial error: ${err.message}`, 'error');
+        }
+        updateSerialUI(false);
+      }
+    }
+
+    async function readSerialLoop(port) {
+      let buffer = '';
+      const textDecoder = new TextDecoderStream();
+      appState.serialInputDone = port.readable.pipeTo(textDecoder.writable);
+      const reader = textDecoder.readable.getReader();
+      appState.serialReader = reader;
+
+      try {
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) {
+            buffer += value;
+            const lines = buffer.split(/\r?\n/);
+            buffer = lines.pop();
+
+            for (const line of lines) {
+              const cleanLine = line.trim();
+              if (cleanLine.length > 0) {
+                processIncomingSerialLine(cleanLine);
+              }
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Read loop terminated:', err);
+      } finally {
+        reader.releaseLock();
+      }
+    }
+
+    async function disconnectSerial() {
+      try {
+        if (appState.serialReader) {
+          await appState.serialReader.cancel();
+          await appState.serialInputDone.catch(() => {});
+          appState.serialReader = null;
+          appState.serialInputDone = null;
+        }
+
+        if (appState.serialWriter) {
+          await appState.serialWriter.close();
+          await appState.serialOutputDone;
+          appState.serialWriter = null;
+          appState.serialOutputDone = null;
+        }
+
+        if (appState.serialPort) {
+          await appState.serialPort.close();
+          appState.serialPort = null;
+        }
+      } catch (err) {
+        console.warn('Error during serial disconnect:', err);
+      }
+
+      appState.serialConnected = false;
+      updateSerialUI(false);
+      logToTerminal('Serial connection closed.', 'system');
+      showToast('Arduino Disconnected', 'info');
+    }
+
+    function updateSerialUI(isConnected) {
+      const btnText = document.getElementById('serial-btn-text');
+      const dot = document.getElementById('serial-dot');
+      const ping = document.getElementById('serial-ping');
+
+      if (isConnected) {
+        if (btnText) btnText.textContent = 'Disconnect (COM)';
+        if (dot) {
+          dot.className = 'relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500 dark:bg-white dark:shadow-[0_0_8px_rgba(255,255,255,0.9)]';
+        }
+        if (ping) ping.classList.remove('hidden');
+      } else {
+        if (btnText) btnText.textContent = 'Connect Arduino';
+        if (dot) {
+          dot.className = 'relative inline-flex rounded-full h-2.5 w-2.5 bg-rose-500 dark:bg-neutral-500';
+        }
+        if (ping) ping.classList.add('hidden');
+      }
+    }
+
+    async function sendSerialMessage(message) {
+      logToTerminal(`> ${message}`, 'tx');
+      if (appState.serialWriter) {
+        try {
+          await appState.serialWriter.write(message + '\n');
+        } catch (err) {
+          console.error('Failed to send serial data:', err);
+          showToast('Failed to write to Arduino serial', 'error');
+        }
+      }
+    }
+
+    /* ==========================================================================
+       SERIAL MESSAGE PROCESSING & DISPATCH
+       ========================================================================== */
+    function processIncomingSerialLine(line) {
+      logToTerminal(`< ${line}`, 'rx');
+
+      const uidMatch = line.match(/(?:UID\s*:\s*|Card UID\s*:\s*)([A-Fa-f0-9\s:]{6,16})/i);
+      if (uidMatch) {
+        const rawUID = uidMatch[1];
+        handleCardScanEvent(rawUID, 'Arduino (USB)');
+        return;
+      }
+
+      const bareHexMatch = line.match(/^([A-Fa-f0-9]{2}[\s:-]){3,7}[A-Fa-f0-9]{2}$/);
+      if (bareHexMatch) {
+        handleCardScanEvent(line, 'Arduino (USB)');
+        return;
+      }
+
+      if (line.includes('STATUS:UNLOCKED')) {
+        updateDoorLockUI(false);
+        setGate3DState(true);
+        start10sGateCountdown();
+      } else if (line.includes('STATUS:LOCKED')) {
+        updateDoorLockUI(true);
+        setGate3DState(false);
+        stopGateCountdown();
+      } else if (line.includes('SYSTEM:READY')) {
+        showToast('Arduino MFRC522 System is Online and Ready!', 'success');
+      }
+    }
+
+    /* ==========================================================================
+       CARD SCAN DECISION ENGINE & LOGGING
+       ========================================================================== */
+    function canonicalizeUID(raw) {
+      if (!raw) return '';
+      const hexOnly = raw.replace(/[^A-Fa-f0-9]/g, '').toUpperCase();
+      const parts = [];
+      for (let i = 0; i < hexOnly.length; i += 2) {
+        parts.push(hexOnly.substr(i, 2));
+      }
+      return parts.join(' ');
+    }
+
+    function handleCardScanEvent(rawUID, method = 'MFRC522 Scan') {
+      const uid = canonicalizeUID(rawUID);
+      if (!uid) return;
+
+      const now = new Date();
+      const timeStr = now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const dateStr = now.toISOString().split('T')[0];
+
+      const user = appState.users.find(u => canonicalizeUID(u.id) === uid);
+      const isAllowed = !!user;
+
+      appState.lastScannedUID = uid;
+      appState.lastScannedTime = timeStr;
+
+      if (isAllowed) {
+        appState.lastScannedOwner = user.name;
+        appState.lastScannedLevel = `${user.level} • ${user.note || 'Authorized'}`;
+        playGrantSound();
+        triggerAccessGrantedUI(user);
+
+        // Actuate 3D Gate & 10s auto-close
+        setGate3DState(true);
+        start10sGateCountdown();
+
+        // Send unlock command to Arduino
+        sendSerialMessage('UNLOCK');
+      } else {
+        appState.lastScannedOwner = 'Unregistered Card';
+        appState.lastScannedLevel = 'No Clearance Found';
+        playDeniedSound();
+        triggerAccessDeniedUI(uid);
+
+        // Send denied command to Arduino
+        sendSerialMessage('DENIED');
+      }
+
+      const logEntry = {
+        id: 'log-' + Date.now(),
+        time: timeStr,
+        date: dateStr,
+        uid: uid,
+        name: isAllowed ? user.name : 'Unknown Card',
+        status: isAllowed ? 'Allowed' : 'Blocked',
+        method: method
+      };
+
+      appState.logs.unshift(logEntry);
+      if (appState.logs.length > 100) appState.logs.pop();
+      saveLogs();
+
+      updateLastScannedCardUI();
+      renderActivityLogs();
+
+      const scanCard = document.getElementById('card-last-scan');
+      if (scanCard) {
+        scanCard.classList.remove('flash-scan');
+        void scanCard.offsetWidth;
+        scanCard.classList.add('flash-scan');
+      }
+    }
+
+    function triggerAccessGrantedUI(user) {
+      const badge = document.getElementById('access-badge');
+      const text = document.getElementById('access-badge-text');
+      const detail = document.getElementById('access-badge-detail');
+      const iconGranted = document.getElementById('access-icon-granted');
+      const iconDenied = document.getElementById('access-icon-denied');
+
+      badge.className = 'my-2 p-3.5 rounded-xl border border-neutral-300 dark:border-white bg-neutral-900 text-white dark:bg-white dark:text-black flex items-center justify-center gap-2.5 transition-all shadow-sm';
+      text.textContent = 'ACCESS GRANTED';
+      detail.textContent = `Authorized • ${user.name} (${user.level}) confirmed. 3D Gate Open.`;
+      iconGranted.classList.remove('hidden');
+      iconDenied.classList.add('hidden');
+
+      updateDoorLockUI(false);
+    }
+
+    function triggerAccessDeniedUI(uid) {
+      const badge = document.getElementById('access-badge');
+      const text = document.getElementById('access-badge-text');
+      const detail = document.getElementById('access-badge-detail');
+      const iconGranted = document.getElementById('access-icon-granted');
+      const iconDenied = document.getElementById('access-icon-denied');
+
+      badge.className = 'my-2 p-3.5 rounded-xl border border-neutral-400 dark:border-[#383838] bg-neutral-200 text-neutral-900 dark:bg-black dark:text-white flex items-center justify-center gap-2.5 transition-all shadow-sm';
+      text.textContent = 'ACCESS DENIED';
+      detail.textContent = `Card UID ${uid} is not authorized in the database. Gate Closed.`;
+      iconGranted.classList.add('hidden');
+      iconDenied.classList.remove('hidden');
+
+      showToast(`Denied scan for unknown card: ${uid}`, 'error');
+    }
+
+    function updateLastScannedCardUI() {
+      const uidElem = document.getElementById('last-card-uid');
+      const ownerElem = document.getElementById('last-card-owner');
+      const levelElem = document.getElementById('last-card-level');
+      const timeElem = document.getElementById('scan-timestamp-pill');
+      const quickEnroll = document.getElementById('quick-enroll-btn');
+
+      if (uidElem) uidElem.textContent = appState.lastScannedUID || 'None';
+      if (ownerElem) ownerElem.textContent = appState.lastScannedOwner || 'Awaiting scan';
+      if (levelElem) levelElem.textContent = appState.lastScannedLevel || 'Standby';
+      if (timeElem) timeElem.textContent = appState.lastScannedTime || 'Live';
+
+      const isRegistered = appState.users.some(u => canonicalizeUID(u.id) === appState.lastScannedUID);
+      if (quickEnroll) {
+        if (!isRegistered && appState.lastScannedUID) {
+          quickEnroll.classList.remove('hidden');
+        } else {
+          quickEnroll.classList.add('hidden');
+        }
+      }
+    }
+
+    /* ==========================================================================
+       DOOR LOCK CONTROL & RELAY STATE
+       ========================================================================== */
+    function sendManualCommand(action) {
+      if (action === 'UNLOCK') {
+        updateDoorLockUI(false);
+        setGate3DState(true);
+        start10sGateCountdown();
+
+        sendSerialMessage('UNLOCK');
+        playChime(1200, 0.08);
+        showToast('Manual Unlock: 3D Gate Open (Auto-closes in 10s)', 'success');
+      } else if (action === 'LOCK') {
+        // Immediate close if user clicks Lock early
+        stopGateCountdown();
+        setGate3DState(false);
+        updateDoorLockUI(true);
+
+        sendSerialMessage('LOCK');
+        playChime(600, 0.08);
+        showToast('Gate Secured & Locked Immediately', 'info');
+      }
+    }
+
+    function updateDoorLockUI(isLocked) {
+      appState.isDoorLocked = isLocked;
+      const statusText = document.getElementById('door-lock-status-text');
+      const iconContainer = document.getElementById('door-lock-icon-container');
+      const iconLocked = document.getElementById('door-icon-locked');
+      const iconUnlocked = document.getElementById('door-icon-unlocked');
+      const subStatus = document.getElementById('door-sub-status');
+
+      if (isLocked) {
+        if (statusText) {
+          statusText.textContent = 'Locked';
+          statusText.className = 'text-sm font-bold text-neutral-900 dark:text-white tracking-wide';
+        }
+        if (iconContainer) {
+          iconContainer.className = 'w-9 h-9 rounded-xl bg-neutral-200 text-black dark:bg-[#1c1c1c] dark:text-white dark:border dark:border-[#2e2e2e] flex items-center justify-center shrink-0';
+        }
+        if (iconLocked) iconLocked.classList.remove('hidden');
+        if (iconUnlocked) iconUnlocked.classList.add('hidden');
+        if (subStatus) subStatus.textContent = 'Solenoid ON';
+      } else {
+        if (statusText) {
+          statusText.textContent = 'Unlocked (Open)';
+          statusText.className = 'text-sm font-bold text-neutral-900 dark:text-white tracking-wide';
+        }
+        if (iconContainer) {
+          iconContainer.className = 'w-9 h-9 rounded-xl bg-black text-white dark:bg-white dark:text-black flex items-center justify-center shrink-0';
+        }
+        if (iconLocked) iconLocked.classList.add('hidden');
+        if (iconUnlocked) iconUnlocked.classList.remove('hidden');
+        if (subStatus) subStatus.textContent = 'Relay Released';
+      }
+    }
+
+    /* ==========================================================================
+       USERS & ADD NEW CARD CRUD
+       ========================================================================== */
+    function handleUserSubmit(event) {
+      event.preventDefault();
+      const nameInput = document.getElementById('form-user-name');
+      const idInput = document.getElementById('form-card-id');
+      const levelSelect = document.getElementById('form-access-level');
+      const noteInput = document.getElementById('form-user-note');
+
+      const name = nameInput.value.trim();
+      const rawID = idInput.value.trim();
+      const level = levelSelect.value;
+      const note = noteInput.value.trim();
+
+      const uid = canonicalizeUID(rawID);
+
+      if (!name || !uid) {
+        showToast('Please provide both a Name and a valid Card ID.', 'error');
+        return;
+      }
+
+      const existingIndex = appState.users.findIndex(u => canonicalizeUID(u.id) === uid);
+      if (existingIndex >= 0) {
+        appState.users[existingIndex].name = name;
+        appState.users[existingIndex].level = level;
+        appState.users[existingIndex].note = note;
+        showToast(`Updated user: ${name}`, 'success');
+      } else {
+        appState.users.unshift({
+          id: uid,
+          name: name,
+          level: level,
+          note: note,
+          created: new Date().toISOString().split('T')[0]
+        });
+        showToast(`Authorized new card for ${name}`, 'success');
+      }
+
+      saveUsers();
+      renderUsersTable();
+      updateLastScannedCardUI();
+
+      nameInput.value = '';
+      idInput.value = '';
+      noteInput.value = '';
+    }
+
+    function removeUser(uid) {
+      const user = appState.users.find(u => canonicalizeUID(u.id) === canonicalizeUID(uid));
+      const userName = user ? user.name : uid;
+
+      if (confirm(`Are you sure you want to remove authorized access for ${userName} (${uid})?`)) {
+        appState.users = appState.users.filter(u => canonicalizeUID(u.id) !== canonicalizeUID(uid));
+        saveUsers();
+        renderUsersTable();
+        updateLastScannedCardUI();
+        showToast(`Removed access for ${userName}`, 'info');
+      }
+    }
+
+    function useLastScannedCard() {
+      if (!appState.lastScannedUID) {
+        showToast('No cards have been scanned yet.', 'info');
+        return;
+      }
+      const idInput = document.getElementById('form-card-id');
+      if (idInput) {
+        idInput.value = appState.lastScannedUID;
+        idInput.focus();
+        showToast(`Filled Card ID: ${appState.lastScannedUID}`, 'success');
+      }
+    }
+
+    function quickFillNewUserForm() {
+      useLastScannedCard();
+      const nameInput = document.getElementById('form-user-name');
+      if (nameInput) nameInput.focus();
+    }
+
+    function generateRandomUID() {
+      const bytes = [];
+      for (let i = 0; i < 4; i++) {
+        bytes.push(Math.floor(Math.random() * 256).toString(16).padStart(2, '0').toUpperCase());
+      }
+      const randomID = bytes.join(' ');
+      const idInput = document.getElementById('form-card-id');
+      if (idInput) {
+        idInput.value = randomID;
+        showToast(`Generated UID: ${randomID}`, 'info');
+      }
+    }
+
+    function renderUsersTable() {
+      const tbody = document.getElementById('users-table-body');
+      const searchInput = document.getElementById('user-search-input');
+      const query = (searchInput ? searchInput.value : '').toLowerCase().trim();
+      const countBadge = document.getElementById('user-count-badge');
+      const emptyMsg = document.getElementById('no-users-message');
+
+      if (!tbody) return;
+
+      const filtered = appState.users.filter(u => {
+        return u.name.toLowerCase().includes(query) ||
+               u.id.toLowerCase().includes(query) ||
+               u.level.toLowerCase().includes(query) ||
+               (u.note && u.note.toLowerCase().includes(query));
+      });
+
+      if (countBadge) countBadge.textContent = `${appState.users.length} Users`;
+
+      if (filtered.length === 0) {
+        tbody.innerHTML = '';
+        if (emptyMsg) emptyMsg.classList.remove('hidden');
+        return;
+      }
+
+      if (emptyMsg) emptyMsg.classList.add('hidden');
+
+      tbody.innerHTML = filtered.map(u => {
+        let levelColor = 'bg-neutral-200 text-neutral-800 dark:bg-black dark:text-neutral-300 border-neutral-300 dark:border-[#333333]';
+        if (u.level === 'Admin') levelColor = 'bg-black text-white dark:bg-white dark:text-black border-black dark:border-white font-bold';
+        if (u.level === 'Full Access') levelColor = 'bg-neutral-800 text-white dark:bg-[#202020] dark:text-white border-neutral-700 dark:border-[#383838]';
+        if (u.level === 'Staff') levelColor = 'bg-neutral-200 text-black dark:bg-[#181818] dark:text-neutral-200 border-neutral-300 dark:border-[#2e2e2e]';
+
+        return `
+          <tr class="hover:bg-neutral-100/60 dark:hover:bg-[#181818] transition-colors">
+            <td class="py-2.5 px-3 font-mono font-bold text-neutral-900 dark:text-white whitespace-nowrap">
+              ${u.id}
+            </td>
+            <td class="py-2.5 px-3">
+              <div class="font-bold text-neutral-800 dark:text-white">${escapeHTML(u.name)}</div>
+              ${u.note ? `<div class="text-[11px] text-neutral-400">${escapeHTML(u.note)}</div>` : ''}
+            </td>
+            <td class="py-2.5 px-3 whitespace-nowrap">
+              <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-semibold border ${levelColor}">
+                ${escapeHTML(u.level)}
+              </span>
+            </td>
+            <td class="py-2.5 px-3 text-right whitespace-nowrap">
+              <div class="flex items-center justify-end gap-1.5">
+                <button onclick="simulateScan('${u.id}')" title="Test Tap this Card" class="px-2 py-1 text-[11px] font-bold rounded-lg bg-neutral-200 dark:bg-[#1c1c1c] hover:bg-neutral-300 dark:hover:bg-[#282828] text-neutral-800 dark:text-white transition-colors flex items-center gap-1 border border-neutral-300 dark:border-[#2e2e2e]">
+                  <svg class="w-3 h-3 text-neutral-700 dark:text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z" />
+                  </svg>
+                  Tap
+                </button>
+                <button onclick="removeUser('${u.id}')" title="Remove User" class="p-1 rounded-lg hover:bg-neutral-200 dark:hover:bg-[#222222] text-neutral-400 hover:text-black dark:hover:text-white transition-colors">
+                  <svg class="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                  </svg>
+                </button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function saveUsers() {
+      localStorage.setItem('rfid_users', JSON.stringify(appState.users));
+    }
+
+    /* ==========================================================================
+       ACTIVITY HISTORY & LOGGING (MONOCHROME)
+       ========================================================================== */
+    function setLogFilter(filter) {
+      appState.activeLogFilter = filter;
+      const btnAll = document.getElementById('filter-btn-all');
+      const btnAllowed = document.getElementById('filter-btn-allowed');
+      const btnBlocked = document.getElementById('filter-btn-blocked');
+
+      const activeClass = 'bg-black text-white dark:bg-white dark:text-black dark:font-bold shadow-sm';
+      const inactiveClass = 'bg-neutral-200 dark:bg-[#1c1c1c] text-neutral-700 dark:text-neutral-300 hover:text-black dark:hover:text-white border border-neutral-300 dark:border-[#2e2e2e]';
+
+      btnAll.className = `flex-1 py-1.5 text-xs font-bold rounded-xl text-center transition-all ${filter === 'all' ? activeClass : inactiveClass}`;
+      btnAllowed.className = `flex-1 py-1.5 text-xs font-bold rounded-xl text-center transition-all ${filter === 'allowed' ? activeClass : inactiveClass}`;
+      btnBlocked.className = `flex-1 py-1.5 text-xs font-bold rounded-xl text-center transition-all ${filter === 'blocked' ? activeClass : inactiveClass}`;
+
+      renderActivityLogs();
+    }
+
+    function renderActivityLogs() {
+      const container = document.getElementById('activity-log-container');
+      const badgeCount = document.getElementById('log-count-badge');
+      const emptyMsg = document.getElementById('no-logs-message');
+
+      const countAll = document.getElementById('count-all');
+      const countAllowed = document.getElementById('count-allowed');
+      const countBlocked = document.getElementById('count-blocked');
+
+      const totalAllowed = appState.logs.filter(l => l.status === 'Allowed').length;
+      const totalBlocked = appState.logs.filter(l => l.status === 'Blocked').length;
+
+      if (countAll) countAll.textContent = appState.logs.length;
+      if (countAllowed) countAllowed.textContent = totalAllowed;
+      if (countBlocked) countBlocked.textContent = totalBlocked;
+      if (badgeCount) badgeCount.textContent = appState.logs.length;
+
+      let filtered = appState.logs;
+      if (appState.activeLogFilter === 'allowed') {
+        filtered = appState.logs.filter(l => l.status === 'Allowed');
+      } else if (appState.activeLogFilter === 'blocked') {
+        filtered = appState.logs.filter(l => l.status === 'Blocked');
+      }
+
+      if (!container) return;
+
+      if (filtered.length === 0) {
+        container.innerHTML = '';
+        if (emptyMsg) emptyMsg.classList.remove('hidden');
+        return;
+      }
+
+      if (emptyMsg) emptyMsg.classList.add('hidden');
+
+      container.innerHTML = filtered.map(log => {
+        const isAllowed = log.status === 'Allowed';
+        const badgeColor = isAllowed 
+          ? 'bg-black text-white dark:bg-white dark:text-black dark:border-white font-bold' 
+          : 'bg-neutral-200 text-neutral-800 dark:bg-black dark:text-neutral-300 dark:border-[#383838]';
+
+        return `
+          <div class="p-3 rounded-xl border border-neutral-200 dark:border-[#222222] bg-neutral-50 dark:bg-black hover:bg-neutral-100 dark:hover:bg-[#161616] transition-colors flex items-center justify-between gap-3 text-xs">
+            <div class="flex items-center gap-3 truncate">
+              <div class="w-8 h-8 rounded-lg ${isAllowed ? 'bg-black text-white dark:bg-white dark:text-black' : 'bg-neutral-200 text-black dark:bg-[#202020] dark:text-neutral-400 dark:border dark:border-[#333333]'} flex items-center justify-center shrink-0">
+                ${isAllowed ? `
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7" />
+                  </svg>
+                ` : `
+                  <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M6 18L18 6M6 6l12 12" />
+                  </svg>
+                `}
+              </div>
+              <div class="truncate">
+                <div class="flex items-center gap-2">
+                  <span class="font-bold text-neutral-900 dark:text-white truncate">${escapeHTML(log.name)}</span>
+                  <span class="font-mono text-[11px] text-neutral-500 dark:text-neutral-300">${log.uid}</span>
+                </div>
+                <div class="text-[11px] text-neutral-400 flex items-center gap-1.5 mt-0.5">
+                  <span class="font-mono">${log.time}</span>
+                  <span>•</span>
+                  <span>${escapeHTML(log.method || 'MFRC522')}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="shrink-0 text-right">
+              <span class="inline-flex items-center px-2 py-0.5 rounded text-[11px] font-bold border ${badgeColor}">
+                ${log.status}
+              </span>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function clearActivityLogs() {
+      if (appState.logs.length === 0) return;
+      if (confirm('Are you sure you want to clear all activity logs?')) {
+        appState.logs = [];
+        saveLogs();
+        renderActivityLogs();
+        showToast('Activity logs cleared', 'info');
+      }
+    }
+
+    function exportLogsCSV() {
+      if (appState.logs.length === 0) {
+        showToast('No logs available to export.', 'info');
+        return;
+      }
+
+      let csv = 'Time,Date,Card UID,Name,Status,Method\n';
+      appState.logs.forEach(l => {
+        csv += `"${l.time}","${l.date}","${l.uid}","${l.name.replace(/"/g, '""')}","${l.status}","${l.method}"\n`;
+      });
+
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.setAttribute('href', url);
+      link.setAttribute('download', `rfid-access-logs-${new Date().toISOString().split('T')[0]}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+      showToast('Exported CSV Activity Ledger', 'success');
+    }
+
+    function saveLogs() {
+      localStorage.setItem('rfid_logs', JSON.stringify(appState.logs));
+    }
+
+    /* ==========================================================================
+       SIMULATION & TEST SCAN MODAL
+       ========================================================================== */
+    function simulateScan(uid) {
+      handleCardScanEvent(uid, 'Test Simulation');
+      closeTestScanModal();
+    }
+
+    function simulateCustomInputScan() {
+      const input = document.getElementById('custom-test-uid');
+      if (input && input.value.trim()) {
+        simulateScan(input.value.trim());
+        input.value = '';
+      }
+    }
+
+    function openTestScanModal() {
+      const modal = document.getElementById('test-scan-modal');
+      const list = document.getElementById('test-cards-list');
+
+      const testCards = [
+        ...appState.users.map(u => ({ uid: u.id, name: u.name, desc: `${u.level} (Authorized)`, valid: true })),
+        { uid: 'E9 42 11 8F', name: 'Unknown Card #1', desc: 'Unregistered RFID Tag', valid: false },
+        { uid: 'C0 FF EE 01', name: 'Rogue Keyfob', desc: 'Blocked / Alien Credential', valid: false }
+      ];
+
+      if (list) {
+        list.innerHTML = testCards.map(tc => `
+          <button onclick="simulateScan('${tc.uid}')" class="w-full text-left p-2.5 rounded-xl border border-neutral-200 dark:border-[#282828] hover:border-black dark:hover:border-white bg-neutral-50 dark:bg-black transition-all flex items-center justify-between group">
+            <div>
+              <div class="font-bold text-xs text-neutral-800 dark:text-white group-hover:text-black dark:group-hover:text-white transition-colors">
+                ${escapeHTML(tc.name)}
+              </div>
+              <div class="text-[11px] text-neutral-400 font-mono">${tc.uid} • ${tc.desc}</div>
+            </div>
+            <span class="text-xs px-2 py-0.5 rounded font-bold ${tc.valid ? 'bg-black text-white dark:bg-white dark:text-black' : 'bg-neutral-200 text-neutral-800 dark:bg-[#202020] dark:text-neutral-300'}">
+              ${tc.valid ? 'Allow' : 'Deny'}
+            </span>
+          </button>
+        `).join('');
+      }
+
+      if (modal) modal.classList.remove('hidden');
+    }
+
+    function closeTestScanModal() {
+      const modal = document.getElementById('test-scan-modal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    /* ==========================================================================
+       ARDUINO SETUP GUIDE & CODE MODAL
+       ========================================================================== */
+    const ARDUINO_SKETCH_TEXT = `/*
+  =============================================================
+  RFID ACCESS CONTROLLER - ARDUINO UNO / NANO FIRMWARE
+  =============================================================
+  Hardware: Arduino Uno/Nano + MFRC522 RFID Reader + Relay
+  Pins: SDA=D10, SCK=D13, MOSI=D11, MISO=D12, RST=D9, RELAY=D7
+  Baud: 9600 (Web Serial Compatible)
+*/
+
+#include <SPI.h>
+#include <MFRC522.h>
+
+#define SS_PIN    10
+#define RST_PIN   9
+#define RELAY_PIN 7
+#define LED_GREEN 4
+#define LED_RED   5
+#define BUZZER    6
+
+#define RELAY_ACTIVE   LOW
+#define RELAY_INACTIVE HIGH
+
+MFRC522 mfrc522(SS_PIN, RST_PIN);
+
+bool isDoorUnlocked = false;
+unsigned long unlockTimestamp = 0;
+unsigned long autoRelockDuration = 10000; // 10-second auto-close window
+bool autoRelockEnabled = false;
+unsigned long lastScan = 0;
+String lastUID = "";
+
+void setup() {
+  Serial.begin(9600);
+  SPI.begin();
+  mfrc522.PCD_Init();
+
+  pinMode(RELAY_PIN, OUTPUT);
+  pinMode(LED_GREEN, OUTPUT);
+  pinMode(LED_RED, OUTPUT);
+  pinMode(BUZZER, OUTPUT);
+
+  digitalWrite(RELAY_PIN, RELAY_INACTIVE);
+  digitalWrite(LED_GREEN, LOW);
+  digitalWrite(LED_RED, LOW);
+
+  Serial.println("SYSTEM:READY");
+  Serial.println("STATUS:LOCKED");
+}
+
+void loop() {
+  if (Serial.available() > 0) {
+    String cmd = Serial.readStringUntil('\\n');
+    cmd.trim();
+    cmd.toUpperCase();
+
+    if (cmd == "UNLOCK" || cmd == "OPEN") {
+      isDoorUnlocked = true;
+      digitalWrite(RELAY_PIN, RELAY_ACTIVE);
+      digitalWrite(LED_GREEN, HIGH);
+      digitalWrite(LED_RED, LOW);
+      tone(BUZZER, 2000, 150);
+      unlockTimestamp = millis();
+      autoRelockEnabled = true;
+      Serial.println("STATUS:UNLOCKED");
+    }
+    else if (cmd == "LOCK" || cmd == "CLOSE") {
+      isDoorUnlocked = false;
+      autoRelockEnabled = false;
+      digitalWrite(RELAY_PIN, RELAY_INACTIVE);
+      digitalWrite(LED_GREEN, LOW);
+      digitalWrite(LED_RED, LOW);
+      tone(BUZZER, 800, 80);
+      Serial.println("STATUS:LOCKED");
+    }
+    else if (cmd == "DENIED") {
+      digitalWrite(LED_RED, HIGH);
+      tone(BUZZER, 400, 100);
+      delay(120);
+      tone(BUZZER, 400, 100);
+      digitalWrite(LED_RED, LOW);
+    }
+    else if (cmd == "PING") {
+      Serial.println("PONG");
+    }
+  }
+
+  // Auto-close after 10 seconds
+  if (isDoorUnlocked && autoRelockEnabled && (millis() - unlockTimestamp >= autoRelockDuration)) {
+    isDoorUnlocked = false;
+    autoRelockEnabled = false;
+    digitalWrite(RELAY_PIN, RELAY_INACTIVE);
+    digitalWrite(LED_GREEN, LOW);
+    Serial.println("STATUS:LOCKED");
+  }
+
+  if (!mfrc522.PICC_IsNewCardPresent()) return;
+  if (!mfrc522.PICC_ReadCardSerial()) return;
+
+  String uidStr = "";
+  for (byte i = 0; i < mfrc522.uid.size; i++) {
+    if (mfrc522.uid.uidByte[i] < 0x10) uidStr += "0";
+    uidStr += String(mfrc522.uid.uidByte[i], HEX);
+    if (i < mfrc522.uid.size - 1) uidStr += " ";
+  }
+  uidStr.toUpperCase();
+
+  if (uidStr == lastUID && (millis() - lastScan < 1200)) {
+    mfrc522.PICC_HaltA();
+    return;
+  }
+  lastScan = millis();
+  lastUID = uidStr;
+
+  Serial.print("UID:");
+  Serial.println(uidStr);
+
+  tone(BUZZER, 2500, 50);
+  mfrc522.PICC_HaltA();
+  mfrc522.PCD_StopCrypto1();
+}`;
+
+    function loadArduinoCodeIntoModal() {
+      const codeElem = document.getElementById('arduino-code-block');
+      if (codeElem) codeElem.textContent = ARDUINO_SKETCH_TEXT;
+    }
+
+    function openArduinoGuideModal() {
+      const modal = document.getElementById('arduino-guide-modal');
+      if (modal) modal.classList.remove('hidden');
+    }
+
+    function closeArduinoGuideModal() {
+      const modal = document.getElementById('arduino-guide-modal');
+      if (modal) modal.classList.add('hidden');
+    }
+
+    function copyArduinoCode() {
+      navigator.clipboard.writeText(ARDUINO_SKETCH_TEXT).then(() => {
+        const text = document.getElementById('copy-code-text');
+        if (text) {
+          text.textContent = 'Copied!';
+          setTimeout(() => { text.textContent = 'Copy Code'; }, 2000);
+        }
+        showToast('Arduino C++ sketch copied to clipboard!', 'success');
+      });
+    }
+
+    function copyLastCardUID() {
+      if (!appState.lastScannedUID) return;
+      navigator.clipboard.writeText(appState.lastScannedUID).then(() => {
+        showToast(`Copied UID: ${appState.lastScannedUID}`, 'success');
+      });
+    }
+
+    /* ==========================================================================
+       SERIAL MONITOR TERMINAL (MONOCHROME)
+       ========================================================================== */
+    let terminalExpanded = true;
+    function toggleSerialMonitor() {
+      terminalExpanded = !terminalExpanded;
+      const panel = document.getElementById('serial-terminal-panel');
+      const chevron = document.getElementById('serial-terminal-chevron');
+
+      if (terminalExpanded) {
+        if (panel) panel.classList.remove('hidden');
+        if (chevron) chevron.classList.remove('rotate-180');
+      } else {
+        if (panel) panel.classList.add('hidden');
+        if (chevron) chevron.classList.add('rotate-180');
+      }
+    }
+
+    function logToTerminal(message, type = 'info') {
+      const output = document.getElementById('serial-terminal-output');
+      if (!output) return;
+
+      const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+      const row = document.createElement('div');
+
+      if (type === 'rx') {
+        row.className = 'text-white font-mono font-medium';
+        row.innerHTML = `<span class="text-neutral-500">[${time}]</span> ${escapeHTML(message)}`;
+      } else if (type === 'tx') {
+        row.className = 'text-neutral-300 font-mono font-medium';
+        row.innerHTML = `<span class="text-neutral-500">[${time}]</span> ${escapeHTML(message)}`;
+      } else if (type === 'system') {
+        row.className = 'text-neutral-400 font-mono italic';
+        row.innerHTML = `<span class="text-neutral-600">[${time}]</span> // ${escapeHTML(message)}`;
+      } else {
+        row.className = 'text-neutral-400 font-mono';
+        row.innerHTML = `<span class="text-neutral-600">[${time}]</span> ${escapeHTML(message)}`;
+      }
+
+      output.appendChild(row);
+      output.scrollTop = output.scrollHeight;
+    }
+
+    function clearSerialLog() {
+      const output = document.getElementById('serial-terminal-output');
+      if (output) output.innerHTML = '<div class="text-neutral-500">// Terminal log cleared.</div>';
+    }
+
+    function sendCustomSerialCommand() {
+      const input = document.getElementById('serial-manual-input');
+      if (input && input.value.trim()) {
+        const cmd = input.value.trim();
+        sendSerialMessage(cmd);
+
+        if (cmd.toUpperCase() === 'UNLOCK') {
+          updateDoorLockUI(false);
+          setGate3DState(true);
+          start10sGateCountdown();
+        }
+        if (cmd.toUpperCase() === 'LOCK') {
+          stopGateCountdown();
+          setGate3DState(false);
+          updateDoorLockUI(true);
+        }
+
+        input.value = '';
+      }
+    }
+
+    /* ==========================================================================
+       UTILITIES & TOAST ALERTS
+       ========================================================================== */
+    function escapeHTML(str) {
+      if (!str) return '';
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    function showToast(message, type = 'info') {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+
+      const toast = document.createElement('div');
+      const border = 'border-[#333333] bg-[#141414] text-white shadow-2xl';
+      let icon = '●';
+
+      if (type === 'success') {
+        icon = '✓';
+      } else if (type === 'error') {
+        icon = '✕';
+      }
+
+      toast.className = `pointer-events-auto flex items-center gap-2.5 px-4 py-2.5 rounded-xl border ${border} text-xs font-bold transform transition-all duration-300 translate-y-2 opacity-0`;
+      toast.innerHTML = `<span class="text-white">${icon}</span><span>${escapeHTML(message)}</span>`;
+
+      container.appendChild(toast);
+
+      requestAnimationFrame(() => {
+        toast.classList.remove('translate-y-2', 'opacity-0');
+      });
+
+      setTimeout(() => {
+        toast.classList.add('opacity-0', 'translate-y-2');
+        setTimeout(() => {
+          if (toast.parentElement) toast.parentElement.removeChild(toast);
+        }, 300);
+      }, 3500);
+    }
+  </script>
+</body>
+</html>
